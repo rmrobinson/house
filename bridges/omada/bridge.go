@@ -77,7 +77,8 @@ func omClientInfoToDevice(s *omapi.ClientInfo) *device.Device {
 	}
 
 	if s.LastSeen != nil {
-		d.LastSeen = timestamppb.New(time.Unix(*s.LastSeen, 0))
+		// Omada reports lastSeen in milliseconds since the epoch.
+		d.LastSeen = timestamppb.New(time.UnixMilli(*s.LastSeen))
 	}
 	if s.Ip != nil {
 		d.Address.Address = *s.Ip
