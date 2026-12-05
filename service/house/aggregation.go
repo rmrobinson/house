@@ -26,9 +26,12 @@ const buildingOccupiedWindow = 10 * time.Minute
 // DefaultPresenceGrace is how long every presence-tracked device (see
 // Device.Config.presence_tracked) must have been unreachable before the
 // building stops counting them toward occupancy - long enough to ride out a
-// phone dropping off the wifi to save power. Overridable via
+// phone dropping off the wifi briefly. Note it starts counting only once the
+// network bridge reports the device unreachable, and Omada keeps a departed
+// client listed for roughly five minutes first, so a phone that has really
+// left is treated as gone about five minutes after this. Overridable via
 // Service.SetPresenceGrace.
-const DefaultPresenceGrace = 20 * time.Minute
+const DefaultPresenceGrace = 15 * time.Minute
 
 // aggregator maintains, per room, the live Room.Properties computed from
 // that room's linked devices, and per building, the live Building.State.
