@@ -22,7 +22,7 @@ require (
 	github.com/rmrobinson/airthings-btle v0.0.0-20261017191638-b0d95b9738cf
 	github.com/rmrobinson/google-smart-home-action-go v0.0.0-20261115220732-ea6f15720484
 	github.com/rmrobinson/monoprice-amp-go v0.0.0-20261004150838-86d556a9d037
-	github.com/rmrobinson/omada v0.0.0-20260104210326-ce23bd57eb01
+	github.com/rmrobinson/omada v0.0.0-20261205201551-609e20f2a01f
 	github.com/spf13/cobra v1.10.1
 	github.com/spf13/viper v1.19.0
 	github.com/stretchr/testify v1.12.1

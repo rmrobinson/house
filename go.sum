@@ -272,8 +272,8 @@ github.com/rmrobinson/monoprice-amp-go v0.0.0-20261004150838-86d556a9d037 h1:qmV
 github.com/rmrobinson/monoprice-amp-go v0.0.0-20261004150838-86d556a9d037/go.mod h1:Vuy571pcJQEgZMa+AZrLnFWoIBdvbXrEw34ZW/fyLdI=
 github.com/rmrobinson/nanoleaf-go v0.0.0-20260921023634-a20a85ded00c h1:I9et/i0gDarn+mG0fd98hKrU5WLNGTBk7UKMV/YmKPo=
 github.com/rmrobinson/nanoleaf-go v0.0.0-20260921023634-a20a85ded00c/go.mod h1:7Xy9sKG4BfHI7XlYkUPiylZm20K658M+2fXbDnm72l0=
-github.com/rmrobinson/omada v0.0.0-20260104210326-ce23bd57eb01 h1:N4FtgJRTnEHXvEVp0eTjNLmcznEH47wsFxwxtenlXgM=
-github.com/rmrobinson/omada v0.0.0-20260104210326-ce23bd57eb01/go.mod h1:NHgiC3px5pSQq9ua8435GSr0HiyQxTntopFYQonOhY0=
+github.com/rmrobinson/omada v0.0.0-20261205201551-609e20f2a01f h1:NEurarteAQszksKCdzDzkXrOAsRqlNpjfdlO6t1jbOE=
+github.com/rmrobinson/omada v0.0.0-20261205201551-609e20f2a01f/go.mod h1:NHgiC3px5pSQq9ua8435GSr0HiyQxTntopFYQonOhY0=
 github.com/rogpeppe/go-internal v1.3.0/go.mod h1:M8bDsm7K2OlrFYOpmOWEs/qY81heoFRclV5y23lUDJ4=
 github.com/rogpeppe/go-internal v1.13.1 h1:KvO1DLK/DRN07sQ1LQKScxyZJuNnedQ5/wKSR38lUII=
 github.com/rogpeppe/go-internal v1.13.1/go.mod h1:uMEvuHeurkdAXX61udpOXGD/AzZDWNMNyH2VO9fmH0o=
