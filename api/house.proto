@@ -122,7 +122,7 @@ message Building {
     // window (10 minutes, not yet configurable), OR at least one
     // presence-tracked device (Device.Config.presence_tracked, e.g. a
     // person's phone on the wifi network) is reachable or became
-    // unreachable within the house service's away-grace period (20 minutes
+    // unreachable within the house service's away-grace period (15 minutes
     // by default). Computed server-side, not independently settable. Unset
     // if no occupancy signal of either kind has ever been reported, the
     // same "no data yet" contract Room.Properties.occupied uses.
