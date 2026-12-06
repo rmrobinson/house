@@ -94,7 +94,10 @@ message Floor {
   string version = 5;    // optimistic concurrency
   // True for an outdoor area ("Property", "Back Yard") rather than a level of
   // the house. Clients use it to treat the floor's rooms' motion as exterior
-  // activity (e.g. viewerui's overview pops up the camera).
+  // activity (e.g. viewerui's overview pops up the camera). The house service
+  // also leaves these rooms out of Building.State.occupied, so a passerby
+  // on an outdoor camera doesn't make the house look occupied; each room's
+  // own Properties.occupied is unaffected.
   bool exterior = 6;
 }
 
@@ -117,7 +120,9 @@ message Building {
   // server/command-owned" split Room.Properties draws against Room.Config.
   message State {
     // True if any occupancy signal is currently active: a room belonging to
-    // this building has had motion (per that room's Properties.occupied -
+    // this building (not counting rooms on an exterior floor - see
+    // Floor.exterior - since someone walking past an outdoor camera isn't
+    // anyone being home) has had motion (per that room's Properties.occupied -
     // see AggregationConfig.occupancy_strategy) within the last occupied
     // window (10 minutes, not yet configurable), OR at least one
     // presence-tracked device (Device.Config.presence_tracked, e.g. a

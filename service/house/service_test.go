@@ -630,3 +630,44 @@ func TestFloor_ExteriorFlagRoundTripsThroughCreateAndUpdate(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, upd.Exterior)
 }
+
+// The Service wiring (CreateFloor/CreateRoom/UpdateFloor -> aggregator) must
+// keep outdoor rooms out of Building.State.occupied, and follow a floor's
+// exterior flag being toggled.
+func TestGetBuilding_ExteriorRoomMotionDoesNotCountAsOccupied(t *testing.T) {
+	s := newTestService(t, nil)
+	ctx := context.Background()
+	motion := func(deviceID string) *api2.Update {
+		return &api2.Update{Update: &api2.Update_DeviceUpdate{DeviceUpdate: &api2.DeviceUpdate{
+			Device: &apiDevice.Device{
+				Id: deviceID,
+				Details: &apiDevice.Device_Sensor{Sensor: &apiDevice.Sensor{
+					Presence: &apiTrait.Presence{State: &apiTrait.Presence_State{MotionDetected: true}},
+				}},
+			},
+		}}}
+	}
+
+	b, err := s.CreateBuilding(ctx, &api2.CreateBuildingRequest{Config: &api2.Building_Config{Name: "Home"}})
+	require.NoError(t, err)
+	floor, err := s.CreateFloor(ctx, &api2.CreateFloorRequest{BuildingId: b.Id, Name: "Property", Exterior: true})
+	require.NoError(t, err)
+	room, err := s.CreateRoom(ctx, &api2.CreateRoomRequest{FloorId: floor.Id, Config: &api2.Room_Config{Name: "Driveway"}})
+	require.NoError(t, err)
+	_, err = s.LinkDevice(ctx, &api2.LinkDeviceRequest{DeviceId: "driveway-cam", RoomId: room.Id})
+	require.NoError(t, err)
+
+	s.agg.handleUpdate(motion("driveway-cam"))
+	got, err := s.GetBuilding(ctx, &api2.GetBuildingRequest{Id: b.Id})
+	require.NoError(t, err)
+	assert.Nil(t, got.State.Occupied, "outdoor motion must not occupy the building")
+
+	// Un-flagging the floor (an UpdateFloor that omits exterior clears it)
+	// makes the same recent motion count.
+	_, err = s.UpdateFloor(ctx, &api2.UpdateFloorRequest{Id: floor.Id, Version: floor.Version, Name: "Property"})
+	require.NoError(t, err)
+	got, err = s.GetBuilding(ctx, &api2.GetBuildingRequest{Id: b.Id})
+	require.NoError(t, err)
+	require.NotNil(t, got.State.Occupied)
+	assert.True(t, *got.State.Occupied)
+}
