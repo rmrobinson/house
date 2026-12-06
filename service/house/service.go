@@ -253,6 +253,7 @@ func (s *Service) CreateFloor(ctx context.Context, req *api2.CreateFloorRequest)
 		s.logger.Error("unable to create floor", zap.String("building_id", req.GetBuildingId()), zap.Error(err))
 		return nil, mapDBErr(err, "building")
 	}
+	s.agg.setFloorExterior(res.BuildingID, res.ID, res.Exterior)
 
 	return floorDBToAPI(*res), nil
 }
@@ -271,6 +272,7 @@ func (s *Service) UpdateFloor(ctx context.Context, req *api2.UpdateFloorRequest)
 		s.logger.Error("unable to update floor", zap.String("floor_id", req.GetId()), zap.Error(err))
 		return nil, mapDBErr(err, "floor")
 	}
+	s.agg.setFloorExterior(res.BuildingID, res.ID, res.Exterior)
 
 	return floorDBToAPI(*res), nil
 }
@@ -280,6 +282,7 @@ func (s *Service) DeleteFloor(ctx context.Context, req *api2.DeleteFloorRequest)
 		s.logger.Error("unable to delete floor", zap.String("floor_id", req.GetId()), zap.Error(err))
 		return nil, mapDBErr(err, "floor")
 	}
+	s.agg.removeFloor(req.GetId())
 	return &emptypb.Empty{}, nil
 }
 
@@ -349,6 +352,7 @@ func (s *Service) CreateRoom(ctx context.Context, req *api2.CreateRoomRequest) (
 		return nil, mapDBErr(err, "floor")
 	}
 	s.agg.registerRoom(res.ID, res.BuildingID)
+	s.agg.setRoomFloor(res.ID, res.FloorID)
 	s.agg.setRoomAggregation(res.ID, dbAggregationToAPI(res.Aggregation))
 
 	return s.roomToAPI(ctx, *res)

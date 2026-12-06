@@ -1,6 +1,7 @@
 package house
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -865,4 +866,139 @@ func TestComputeProperties_LightPowerContributesToRoomPower(t *testing.T) {
 	props := computeProperties(nil, []*apiDevice.Device{light(30), light(12.5)})
 	require.NotNil(t, props.PowerDrawW)
 	assert.Equal(t, 42.5, *props.PowerDrawW)
+}
+
+// Rooms on an exterior floor (e.g. an outdoor camera watching the driveway)
+// must never count toward the building's occupied value: a passerby isn't
+// someone being home.
+func TestAggregator_ExteriorRoomsDoNotCountTowardBuildingOccupied(t *testing.T) {
+	a := newAggregator(zaptest.NewLogger(t))
+	now := time.Unix(1_700_000_000, 0)
+	a.now = func() time.Time { return now }
+	a.afterFunc = inertAfterFunc
+
+	a.registerBuilding("b1")
+	a.registerRoom("indoor", "b1")
+	a.setRoomFloor("indoor", "floor-main")
+	a.registerRoom("driveway", "b1")
+	a.setRoomFloor("driveway", "floor-property")
+	a.setFloorExterior("b1", "floor-property", true)
+	a.setDeviceRoom("indoor-sensor", "indoor")
+	a.setDeviceRoom("driveway-cam", "driveway")
+
+	// Only an outdoor room has ever reported: there is no usable signal at all,
+	// so the building stays unknown rather than occupied.
+	a.handleUpdate(motionUpdate("driveway-cam", true))
+	assert.Nil(t, a.buildingOccupied("b1"), "outdoor motion alone must not produce an occupancy signal")
+	// ...though the outdoor room's own properties are unaffected.
+	require.NotNil(t, a.getProperties("driveway"))
+	assert.True(t, a.getProperties("driveway").GetOccupied())
+
+	// Indoor motion occupies the building, then lapses.
+	a.handleUpdate(motionUpdate("indoor-sensor", true))
+	got := a.buildingOccupied("b1")
+	require.NotNil(t, got)
+	assert.True(t, *got)
+	now = now.Add(buildingOccupiedWindow + time.Second)
+	got = a.buildingOccupied("b1")
+	require.NotNil(t, got)
+	assert.False(t, *got)
+
+	// Fresh outdoor motion after that must not re-occupy it.
+	a.handleUpdate(motionUpdate("driveway-cam", false))
+	a.handleUpdate(motionUpdate("driveway-cam", true))
+	got = a.buildingOccupied("b1")
+	require.NotNil(t, got)
+	assert.False(t, *got, "a passerby on an outdoor camera must not make the house occupied")
+}
+
+// Flipping a floor's exterior flag takes effect on the building's occupied
+// value immediately, in both directions, and is published.
+func TestAggregator_SetFloorExteriorRepublishesBuildingOccupied(t *testing.T) {
+	a := newAggregator(zaptest.NewLogger(t))
+	now := time.Unix(1_700_000_000, 0)
+	a.now = func() time.Time { return now }
+	a.afterFunc = inertAfterFunc
+
+	a.registerBuilding("b1")
+	a.registerRoom("yard", "b1")
+	a.setRoomFloor("yard", "floor-property")
+	a.setDeviceRoom("yard-cam", "yard")
+
+	// Floor not (yet) flagged exterior: the room counts.
+	a.handleUpdate(motionUpdate("yard-cam", true))
+	got := a.buildingOccupied("b1")
+	require.NotNil(t, got)
+	assert.True(t, *got)
+
+	sink := a.updates.NewSink()
+	defer sink.Close()
+
+	a.setFloorExterior("b1", "floor-property", true)
+	select {
+	case msg := <-sink.Messages():
+		bu := msg.(*api2.HouseUpdate).GetBuilding()
+		require.NotNil(t, bu)
+		assert.Nil(t, bu.GetState().Occupied, "no interior room has ever reported, so unknown")
+	case <-time.After(time.Second):
+		t.Fatal("no building update after flagging the floor exterior")
+	}
+
+	a.setFloorExterior("b1", "floor-property", false)
+	select {
+	case msg := <-sink.Messages():
+		bu := msg.(*api2.HouseUpdate).GetBuilding()
+		require.NotNil(t, bu)
+		assert.True(t, bu.GetState().GetOccupied())
+	case <-time.After(time.Second):
+		t.Fatal("no building update after un-flagging the floor")
+	}
+
+	// Setting the value it already has publishes nothing.
+	a.setFloorExterior("b1", "floor-property", false)
+	select {
+	case msg := <-sink.Messages():
+		t.Fatalf("unexpected update: %v", msg)
+	default:
+	}
+}
+
+// load must pick up which floors are exterior (and which floor each room is
+// on) from the database, so a restart doesn't forget the flag.
+func TestAggregator_LoadAppliesExteriorFloors(t *testing.T) {
+	ctx := context.Background()
+	d := newPresenceTestDB(t)
+	b, err := d.CreateBuilding(ctx, &db.Building{Name: "Home", TZ: "America/Toronto"})
+	require.NoError(t, err)
+	inFloor, err := d.CreateFloor(ctx, &db.Floor{BuildingID: b.ID, Name: "Main"})
+	require.NoError(t, err)
+	outFloor, err := d.CreateFloor(ctx, &db.Floor{BuildingID: b.ID, Name: "Property", Exterior: true})
+	require.NoError(t, err)
+	inRoom, err := d.CreateRoom(ctx, &db.Room{FloorID: inFloor.ID, Name: "Kitchen"})
+	require.NoError(t, err)
+	outRoom, err := d.CreateRoom(ctx, &db.Room{FloorID: outFloor.ID, Name: "Driveway"})
+	require.NoError(t, err)
+
+	a := newAggregator(zaptest.NewLogger(t))
+	a.afterFunc = inertAfterFunc
+	require.NoError(t, a.load(ctx, d))
+	a.setDeviceRoom("kitchen-sensor", inRoom.ID)
+	a.setDeviceRoom("driveway-cam", outRoom.ID)
+
+	a.handleUpdate(motionUpdate("driveway-cam", true))
+	assert.Nil(t, a.buildingOccupied(b.ID), "exterior flag must survive a restart")
+
+	a.handleUpdate(motionUpdate("kitchen-sensor", true))
+	got := a.buildingOccupied(b.ID)
+	require.NotNil(t, got)
+	assert.True(t, *got)
+}
+
+// inertAfterFunc stands in for time.AfterFunc in tests that re-arm the decay
+// timer: it returns a real, already-stopped timer (the aggregator calls Stop
+// on the previous one when it re-arms) and never fires.
+func inertAfterFunc(time.Duration, func()) *time.Timer {
+	t := time.NewTimer(time.Hour)
+	t.Stop()
+	return t
 }
