@@ -3,6 +3,7 @@ package house
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -30,6 +31,11 @@ type Service struct {
 	db           *db.Database
 	bridgeClient api2.BridgeServiceClient
 	agg          *aggregator
+
+	// floorMu serializes each floor/room write with the exterior-room sync
+	// that follows it (syncExteriorRooms), so two concurrent changes can't
+	// push their results to the aggregator out of order.
+	floorMu sync.Mutex
 }
 
 // NewService constructs a Service, seeding its room-aggregation engine (see
@@ -253,7 +259,6 @@ func (s *Service) CreateFloor(ctx context.Context, req *api2.CreateFloorRequest)
 		s.logger.Error("unable to create floor", zap.String("building_id", req.GetBuildingId()), zap.Error(err))
 		return nil, mapDBErr(err, "building")
 	}
-	s.agg.setFloorExterior(res.BuildingID, res.ID, res.Exterior)
 
 	return floorDBToAPI(*res), nil
 }
@@ -267,12 +272,20 @@ func (s *Service) UpdateFloor(ctx context.Context, req *api2.UpdateFloorRequest)
 		Exterior:  req.GetExterior(),
 	}
 
+	s.floorMu.Lock()
+	defer s.floorMu.Unlock()
 	res, err := s.db.UpdateFloor(ctx, f)
 	if err != nil {
 		s.logger.Error("unable to update floor", zap.String("floor_id", req.GetId()), zap.Error(err))
 		return nil, mapDBErr(err, "floor")
 	}
-	s.agg.setFloorExterior(res.BuildingID, res.ID, res.Exterior)
+	// db.UpdateFloor echoes the request, which carries no building_id.
+	if cur, err := s.db.GetFloor(ctx, res.ID); err != nil || cur == nil {
+		s.logger.Error("unable to resolve updated floor's building", zap.String("floor_id", res.ID), zap.Error(err))
+	} else {
+		res.BuildingID = cur.BuildingID
+		s.syncExteriorRooms(ctx, cur.BuildingID)
+	}
 
 	return floorDBToAPI(*res), nil
 }
@@ -282,8 +295,25 @@ func (s *Service) DeleteFloor(ctx context.Context, req *api2.DeleteFloorRequest)
 		s.logger.Error("unable to delete floor", zap.String("floor_id", req.GetId()), zap.Error(err))
 		return nil, mapDBErr(err, "floor")
 	}
-	s.agg.removeFloor(req.GetId())
 	return &emptypb.Empty{}, nil
+}
+
+// syncExteriorRooms re-reads buildingID's floors and rooms from the db and
+// pushes which rooms are on exterior floors to the aggregator. Callers hold
+// floorMu. A db error is logged and leaves the aggregator's previous value in
+// place; the next floor/room change (or a restart) reconciles it.
+func (s *Service) syncExteriorRooms(ctx context.Context, buildingID string) {
+	floors, err := s.db.ListFloors(ctx, buildingID)
+	if err != nil {
+		s.logger.Error("unable to sync exterior rooms", zap.String("building_id", buildingID), zap.Error(err))
+		return
+	}
+	rooms, err := s.db.ListRooms(ctx, &buildingID, nil)
+	if err != nil {
+		s.logger.Error("unable to sync exterior rooms", zap.String("building_id", buildingID), zap.Error(err))
+		return
+	}
+	s.agg.setExteriorRooms(buildingID, exteriorRoomSet(floors, rooms))
 }
 
 /* ----- Room ----- */
@@ -346,14 +376,16 @@ func (s *Service) CreateRoom(ctx context.Context, req *api2.CreateRoomRequest) (
 		Aggregation: apiAggregationToDB(req.GetConfig().GetAggregation()),
 	}
 
+	s.floorMu.Lock()
+	defer s.floorMu.Unlock()
 	res, err := s.db.CreateRoom(ctx, room)
 	if err != nil {
 		s.logger.Error("unable to create room", zap.String("floor_id", req.GetFloorId()), zap.Error(err))
 		return nil, mapDBErr(err, "floor")
 	}
 	s.agg.registerRoom(res.ID, res.BuildingID)
-	s.agg.setRoomFloor(res.ID, res.FloorID)
 	s.agg.setRoomAggregation(res.ID, dbAggregationToAPI(res.Aggregation))
+	s.syncExteriorRooms(ctx, res.BuildingID)
 
 	return s.roomToAPI(ctx, *res)
 }

@@ -68,13 +68,14 @@ type aggregator struct {
 	// buildingOccupied/propertiesForBuilding look up a building's rooms
 	// directly instead of scanning every room in the house on every call.
 	buildingRooms map[string]map[string]bool
-	// roomFloor and floorExterior record which floor each room is on and
-	// which floors are outdoor areas (db.Floor.Exterior). A room on an
-	// exterior floor still gets its own Room.Properties, but doesn't count
-	// toward Building.State.occupied - see buildingOccupiedLocked: a person
-	// walking past an outdoor camera isn't someone being home.
-	roomFloor     map[string]string                // room_id -> floor_id
-	floorExterior map[string]bool                  // floor_id -> exterior (absent = interior)
+	// exteriorRooms is the set of rooms on an exterior floor
+	// (db.Floor.Exterior). Such a room still gets its own Room.Properties, but
+	// doesn't count toward Building.State.occupied - see
+	// buildingOccupiedLocked: a person walking past an outdoor camera isn't
+	// someone being home. The db is the source of truth; Service replaces a
+	// building's slice of this set wholesale (setExteriorRooms) after every
+	// floor/room change, so it can't drift by missed incremental updates.
+	exteriorRooms map[string]bool
 	properties    map[string]*api2.Room_Properties // room_id -> last computed Properties
 	// lastMotion records, per room, the last time recomputeRoomLocked
 	// computed that room's Properties.occupied as true - the basis for
@@ -150,8 +151,7 @@ func newAggregator(logger *zap.Logger) *aggregator {
 		roomConfig:                make(map[string]*api2.AggregationConfig),
 		roomBuilding:              make(map[string]string),
 		buildingRooms:             make(map[string]map[string]bool),
-		roomFloor:                 make(map[string]string),
-		floorExterior:             make(map[string]bool),
+		exteriorRooms:             make(map[string]bool),
 		properties:                make(map[string]*api2.Room_Properties),
 		lastMotion:                make(map[string]time.Time),
 		buildingMode:              make(map[string]string),
@@ -197,17 +197,15 @@ func (a *aggregator) load(ctx context.Context, database *db.Database) error {
 		}
 		floors = append(floors, fs...)
 	}
+	exterior := exteriorRoomSet(floors, rooms)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, r := range rooms {
 		a.roomConfig[r.ID] = dbAggregationToAPI(r.Aggregation)
 		a.registerRoomLocked(r.ID, r.BuildingID)
-		a.roomFloor[r.ID] = r.FloorID
-	}
-	for _, f := range floors {
-		if f.Exterior {
-			a.floorExterior[f.ID] = true
+		if exterior[r.ID] {
+			a.exteriorRooms[r.ID] = true
 		}
 	}
 	for _, l := range links {
@@ -350,7 +348,7 @@ func (a *aggregator) removeRoom(roomID string) {
 	delete(a.properties, roomID)
 	delete(a.roomDevices, roomID)
 	delete(a.roomBuilding, roomID)
-	delete(a.roomFloor, roomID)
+	delete(a.exteriorRooms, roomID)
 	delete(a.lastMotion, roomID)
 	delete(a.buildingRooms[buildingID], roomID)
 }
@@ -417,7 +415,8 @@ func (a *aggregator) propertiesForBuilding(buildingID string) map[string]*api2.R
 
 // buildingOccupied reports whether any room belonging to buildingID has had
 // motion (per lastMotion) within buildingOccupiedWindow of now, as *bool -
-// nil if no room belonging to buildingID has ever recorded any occupancy
+// nil if no interior room belonging to buildingID (rooms on an exterior
+// floor are ignored - see exteriorRooms) has ever recorded any occupancy
 // signal at all, the same "no data yet" contract getProperties/
 // computeProperties use for Room.Properties.occupied. Once at least one room
 // in the building has ever reported occupied=true, the result is always
@@ -437,7 +436,7 @@ func (a *aggregator) buildingOccupiedLocked(buildingID string) *bool {
 	haveSignal := false
 	occupied := false
 	for roomID := range a.buildingRooms[buildingID] {
-		if a.floorExterior[a.roomFloor[roomID]] {
+		if a.exteriorRooms[roomID] {
 			continue // outdoor rooms never count toward the building
 		}
 		last, ok := a.lastMotion[roomID]
@@ -576,43 +575,54 @@ func (a *aggregator) setPresenceGrace(d time.Duration) {
 	a.mu.Unlock()
 }
 
-// setRoomFloor records which floor roomID is on, so buildingOccupiedLocked
-// can tell whether it's an outdoor room. Call from Service.CreateRoom (a
-// room's floor never changes afterwards - see registerRoom).
-func (a *aggregator) setRoomFloor(roomID, floorID string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.roomFloor[roomID] = floorID
+// exteriorRoomSet returns the IDs of the rooms in rooms whose floor (looked
+// up in floors) is exterior.
+func exteriorRoomSet(floors []db.Floor, rooms []db.Room) map[string]bool {
+	ext := make(map[string]bool)
+	for _, f := range floors {
+		if f.Exterior {
+			ext[f.ID] = true
+		}
+	}
+	out := make(map[string]bool)
+	for _, r := range rooms {
+		if ext[r.FloorID] {
+			out[r.ID] = true
+		}
+	}
+	return out
 }
 
-// setFloorExterior records whether floorID is an exterior floor, and
-// republishes buildingID's occupied value if that changes it - e.g. flagging
-// a floor exterior stops its rooms' recent motion from holding the building
-// occupied, and un-flagging brings it back. Call from Service.CreateFloor
-// and Service.UpdateFloor.
-func (a *aggregator) setFloorExterior(buildingID, floorID string, exterior bool) {
+// setExteriorRooms replaces which of buildingID's registered rooms are
+// exterior with exactly the rooms in exterior, and republishes the
+// building's occupied value if that changes it - e.g. flagging a floor
+// exterior stops its rooms' recent motion from holding the building
+// occupied, and un-flagging brings it back. Because it's a wholesale
+// replace of db-derived state, applying it twice (or out of order with
+// itself, given fresh db reads) converges; it never accumulates drift. Call
+// from Service after any floor or room change.
+func (a *aggregator) setExteriorRooms(buildingID string, exterior map[string]bool) {
 	a.mu.Lock()
-	if a.floorExterior[floorID] == exterior {
+	changed := false
+	for roomID := range a.buildingRooms[buildingID] {
+		if a.exteriorRooms[roomID] == exterior[roomID] {
+			continue
+		}
+		changed = true
+		if exterior[roomID] {
+			a.exteriorRooms[roomID] = true
+		} else {
+			delete(a.exteriorRooms, roomID)
+		}
+	}
+	if !changed {
 		a.mu.Unlock()
 		return
-	}
-	if exterior {
-		a.floorExterior[floorID] = true
-	} else {
-		delete(a.floorExterior, floorID)
 	}
 	update := a.refreshBuildingOccupiedLocked(buildingID)
 	a.mu.Unlock()
 
 	a.publishBuilding(update)
-}
-
-// removeFloor drops floorID's cached state. Call from Service.DeleteFloor -
-// which only succeeds once no rooms remain on the floor.
-func (a *aggregator) removeFloor(floorID string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.floorExterior, floorID)
 }
 
 // registerBuilding records buildingID so presence-driven occupancy changes

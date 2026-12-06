@@ -879,10 +879,8 @@ func TestAggregator_ExteriorRoomsDoNotCountTowardBuildingOccupied(t *testing.T) 
 
 	a.registerBuilding("b1")
 	a.registerRoom("indoor", "b1")
-	a.setRoomFloor("indoor", "floor-main")
 	a.registerRoom("driveway", "b1")
-	a.setRoomFloor("driveway", "floor-property")
-	a.setFloorExterior("b1", "floor-property", true)
+	a.setExteriorRooms("b1", map[string]bool{"driveway": true})
 	a.setDeviceRoom("indoor-sensor", "indoor")
 	a.setDeviceRoom("driveway-cam", "driveway")
 
@@ -922,7 +920,6 @@ func TestAggregator_SetFloorExteriorRepublishesBuildingOccupied(t *testing.T) {
 
 	a.registerBuilding("b1")
 	a.registerRoom("yard", "b1")
-	a.setRoomFloor("yard", "floor-property")
 	a.setDeviceRoom("yard-cam", "yard")
 
 	// Floor not (yet) flagged exterior: the room counts.
@@ -934,7 +931,7 @@ func TestAggregator_SetFloorExteriorRepublishesBuildingOccupied(t *testing.T) {
 	sink := a.updates.NewSink()
 	defer sink.Close()
 
-	a.setFloorExterior("b1", "floor-property", true)
+	a.setExteriorRooms("b1", map[string]bool{"yard": true})
 	select {
 	case msg := <-sink.Messages():
 		bu := msg.(*api2.HouseUpdate).GetBuilding()
@@ -944,7 +941,7 @@ func TestAggregator_SetFloorExteriorRepublishesBuildingOccupied(t *testing.T) {
 		t.Fatal("no building update after flagging the floor exterior")
 	}
 
-	a.setFloorExterior("b1", "floor-property", false)
+	a.setExteriorRooms("b1", nil)
 	select {
 	case msg := <-sink.Messages():
 		bu := msg.(*api2.HouseUpdate).GetBuilding()
@@ -955,7 +952,7 @@ func TestAggregator_SetFloorExteriorRepublishesBuildingOccupied(t *testing.T) {
 	}
 
 	// Setting the value it already has publishes nothing.
-	a.setFloorExterior("b1", "floor-property", false)
+	a.setExteriorRooms("b1", nil)
 	select {
 	case msg := <-sink.Messages():
 		t.Fatalf("unexpected update: %v", msg)
