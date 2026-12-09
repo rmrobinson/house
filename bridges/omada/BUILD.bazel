@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "omada_lib",
@@ -31,4 +31,15 @@ go_binary(
     name = "omada",
     embed = [":omada_lib"],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "omada_test",
+    srcs = ["bridge_test.go"],
+    embed = [":omada_lib"],
+    deps = [
+        "@com_github_rmrobinson_omada//api",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )
