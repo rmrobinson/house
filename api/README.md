@@ -49,3 +49,31 @@ A `device` does not exist in isolation. Every device is linked to a `bridge`. Th
 For now, the `bridge` is assumed to have a very technology-specific mechanism for linking `devices` in to the bridge and therefore no API for generically linking devices to a bridge exists - the implementor of each bridge will choose the appropriate mechanism for performing this operation.
 
 Bridges can be discovered by listening for SSDP announcements with the `falnet_nerves:bridge` type.
+
+---
+## Contract conventions
+
+For anyone changing the protos.
+
+- Package layout: `api` (top-level Bridge/House/Update contracts), `api/device`
+  (device *shapes*, e.g. `Light`, `Thermostat`, composed of traits),
+  `api/command` (things you can *send* to a device), `api/trait` (reusable
+  capability building blocks, each with an `Attributes` and a `State` message).
+  Read `api/trait/README.md` before adding a device type or trait.
+- A trait's `Attributes` describes what's *possible* (including `can_control`);
+  its `State` describes what's *currently true*.
+- A new capability is a trait, a command, and validation in
+  `deviceSupportsCommand` (`service/bridge/api.go`). Reuse a generic trait
+  (`Mode`, `Toggle`) before adding a device-specific one.
+- Proto files use `syntax = "proto3"`, package `faltung.house.api.<dir>`, and a
+  `go_package` option matching the Go import path.
+- Changes are additive. Reserve removed field numbers and names rather than
+  reusing them, and fetch `origin/main` before choosing a new field number: a
+  stale checkout has caused a collision.
+- Write operations that can race carry a `version` and are rejected with
+  `FailedPrecondition` on a mismatch (see `checkVersion` in
+  `service/bridge/api.go`).
+- Errors from gRPC-facing code are `google.golang.org/grpc/status` errors with
+  an appropriate `codes.*`. Bridge sentinel errors live in
+  `service/bridge/error.go` (`ErrUnsupportedCommand`, ...); reuse them from
+  `Handler.ProcessCommand`.

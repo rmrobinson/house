@@ -86,8 +86,8 @@ persistent store - an API key is a single opaque string, handled the same way `b
 4. Using `bridgecli` (`bazel build //clients/bridgecli`):
 
    ```sh
-   bridgecli --addr 127.0.0.1:17015 bridge --bridgeID <bridge ID> listDevices
-   bridgecli --addr 127.0.0.1:17015 device --deviceID nanoleaf-<id> onoff --on
+   bridgecli --addr 127.0.0.1:17017 bridge --bridgeID <bridge ID> listDevices
+   bridgecli --addr 127.0.0.1:17017 device --deviceID nanoleaf-<id> onoff --on
    ```
 
    Confirm commands and live state changes (toggling the panel physically or via the Nanoleaf app)
