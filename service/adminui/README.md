@@ -21,7 +21,7 @@ built on.
 ## Running
 
 ```sh
-bazel run //adminui -- # reads adminui.yaml from /etc/house, $HOME/.config/house, or .
+bazel run //service/adminui -- # reads adminui.yaml from /etc/house, $HOME/.config/house, or .
 ```
 
 See `adminui.example.yaml` for the config shape. `adminui.house_addr` should

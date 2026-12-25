@@ -1,249 +1,184 @@
 # AGENTS.md
 
-Guidance for AI coding agents working in this repository.
+Guidance for AI coding agents working in this repository. `CLAUDE.md` imports
+this file, so there is one copy to maintain.
 
 ## What this project is
 
-`house` is a home-automation device abstraction layer, unrelated to (and simpler
-in scope than) HomeAssistant/OpenHAB-style systems. See `README.md` for the
-full vision; the short version:
+`house` is a home-automation device abstraction layer, deliberately simpler than
+HomeAssistant/OpenHAB. `README.md` has the overview and system diagram.
 
-- **`house`** (`service/house`) is the central service. It knows about the
-  physical layout of a home (buildings, rooms) and which devices live where.
-  It has no direct knowledge of device protocols.
-- **`bridges`** (`bridges/*`) are standalone services, one per third-party
-  system/protocol (Roku, Tesla wall charger, Frigate NVR, Omada SDN
-  controller, APC UPS, Airthings BLE sensors, a Raspberry Pi clock, etc.).
-  Each bridge translates between its native protocol and the `house` API
-  contract, and exposes a gRPC service so `house` (or any client) can read
-  device state and send commands to it.
-- **`api`** (`api/*`) contains the protobuf contract shared by everything:
-  `Bridge`, `Device`, `Command`, and per-capability `trait`s (OnOff,
-  Brightness, Thermostat, Battery, NetworkPresence, ...). A device is
-  composed of the traits it supports; traits split into `attributes`
-  (what's possible) and `state` (what's currently true).
-- **`clients/bridgecli`** is a cobra-based CLI for talking to a bridge's gRPC
-  API directly (useful for manual testing of a bridge).
-- **`service/policy`** is the policy execution engine: user- and
-  system-defined policies pair a Boolean condition expression (built from
-  named, registered condition types) with a Lua script, run via
-  `github.com/yuin/gopher-lua`. It reads/writes device and house state
-  through the `HomeAPI` interface it defines; a concrete adapter wiring that
-  interface to real bridge gRPC clients, and a house-state stream/service to
-  back `GetHouseState`/`SetHouseState`, don't exist yet (see
-  `service/policy`'s doc comments for the open seams). Persistence
-  (`Store`/`SQLiteStore`, `WithStore`) is optional and off by default — an
-  `Engine` with no store configured keeps policies and execution logs
-  in-memory only, same as before persistence existed.
+- **`api/`**: the protobuf contract everything shares: `Bridge`, `Device`,
+  `Command`, and per-capability `trait`s. A device is composed of traits, and a
+  trait splits into `attributes` (what's possible) and `state` (what's true).
+- **`bridges/*`**: standalone services, one per third-party system, translating
+  its protocol to the API and serving it over gRPC.
+- **`service/house`** (`housed`): buildings, floors, rooms and which devices are
+  where. It knows nothing about device protocols.
+- **`service/bridge`**: the bridge framework, plus a facade that presents many
+  bridges as one `BridgeService` (embedded in `housed`, or standalone).
+- **`service/policy`** (`policyd`): automations, each a condition expression plus
+  a Lua script (`gopher-lua`), reading and writing state through its `HomeAPI`
+  interface. Policies and logs persist in SQLite.
+- **Other services**: `service/adminui` and `service/viewerui` (UIs),
+  `service/metrics`, `service/notification`, `service/googlehome`, and
+  `clients/bridgecli` (the CLI for testing any bridge by hand). All of them use
+  only the gRPC API.
 
-A UI layer is described in the vision doc but lives in a separate repo not
-present here — don't go looking for it in this tree.
+## Where code goes
 
-## Repo structure conventions
+The repo root is reserved for `bridges/`, `clients/`, `service/`, `api/`, plus
+non-Go plumbing (`scripts/`, `tools/`, `platforms/`, `images/`). Never add a new
+root directory for Go code:
 
-The repo root is reserved for the fixed set of top-level surfaces above —
-`bridges/`, `clients/`, `service/`, `api/` — plus non-Go plumbing
-(`scripts/`, `tools/`, `platforms/`, `images/`). New Go packages and
-services do **not** get their own root-level directory:
+- a helper shared by bridges goes in `bridges/lib/<name>`;
+- a helper shared by services or clients goes in `service/lib/<name>`;
+- a new daemon goes in `service/<name>`.
 
-- A Go helper shared by more than one **bridge** goes under
-  `bridges/lib/<name>` (e.g. `bridges/lib/castctrl`, `bridges/lib/webosctrl`,
-  `bridges/lib/homekitctrl`) — never at the repo root.
-- A Go helper shared across **services/clients** (not bridge-specific) goes
-  under `service/lib/<name>` (e.g. `service/lib/backoffutil`,
-  `service/lib/configutil`, `service/lib/grpcutil`) — never at the repo
-  root.
-- A new standalone service/daemon (alongside `service/house` and
-  `service/bridge`) is added as `service/<name>` (e.g. `service/adminui`),
-  not as its own root-level directory.
+## Deployment lives in `house-config`
 
-If you find yourself about to add a bare root-level directory that's a Go
-helper package or a service rather than one of the fixed surfaces above,
-that's a sign it belongs under `bridges/lib`, `service/lib`, or
-`service/<name>` instead.
+This repo is deployment-agnostic. Everything specific to one house is in a
+separate repo, `house-config` (`rmrobinson/house-config`, usually checked out as
+`../house-config`). If it isn't checked out, ask for it rather than inventing
+values.
 
-## No deployment-specific addressing in this repo
+| In `house-config` | In this repo |
+|---|---|
+| docker-compose files, which host runs what | Go code, protos, `images/` Bazel definitions |
+| real per-host config: addresses, ports, device lists, `facade.bridges`, TLS paths | `<name>.example.yaml` with placeholders (`<host>`, `example.com`) |
+| `*.secrets.yaml` (gitignored) | the `!secret` mechanism (`service/lib/configutil`) |
+| **user policies** (`policies/<id>.lua`, `manifest.json`, README row) | **system policies** (`sys.*`, `service/policy/scripts/`) |
+| ESPHome device configs, deploy scripts, the ports table, cert-agent | opt-in mTLS in each service |
 
-`house` is host-agnostic. Never put internal DNS names, host names (the
-machines a deployment runs on), IP addresses or ports that belong to one
-particular deployment in code, example configs, READMEs, comments, tests or
-commit/PR text. Use placeholders (`weather.example.com:443`, `<host>`) or an
-empty value in example configs. Everything specific to a deployment - which
-host runs what, concrete addresses, per-host config and the user's own
-policies - lives in the separate `house-config` repo. Check your diff for
-this before committing.
+- **Never put a host name, IP address or port belonging to one deployment in this
+  repo**, including comments, tests, READMEs and commit or PR text. Use a
+  placeholder. If code needs such a value, make it configuration with a safe
+  default.
+- A change that needs both repos lands the code, and its image, first; the
+  `house-config` change that deploys it comes second. A new bridge or service
+  needs an entry in each: follow "Adding a new bridge or service" in
+  `house-config/docker-compose/README.md`.
+- A user policy is never added here and never `go:embed`ded. Editing a policy
+  script in source changes nothing on a running policyd, because the persisted
+  copy is what runs: re-save it with `SavePolicy`.
+- Policy `GetState`/`attribute.equals` keys have no leading `light.`/`sensor.`
+  segment (`on_off.state.is_on`).
+- Operational gotchas (docker, certificates, config sync) are documented in
+  `house-config`.
 
-## Build system: Bazel + Gazelle (Go modules are secondary)
+## Build and verify
 
-This is a Bazel workspace (bzlmod, `MODULE.bazel`), not a plain Go module,
-even though `go.mod`/`go.sum` exist and are kept in sync for gopls/editor
-support (see `.vscode/settings.json`, which points gopls at the Bazel-managed
-SDK via `tools/gopackagesdriver.sh`). **Treat Bazel as the source of truth
-for building and testing.**
+This is a Bazel workspace (bzlmod). `go.mod` exists for editor support only, and
+the `api/*` Go code is generated by Bazel, so **never use `go build`**.
 
 ```sh
-bazel build //...                      # build everything
-bazel build //bridges/roku/...         # build one bridge
-bazel test  //...                      # run all tests
-bazel test  //service/bridge/...       # run one package's tests
-bazel run   //:gazelle                 # regenerate BUILD.bazel files after
-                                        # adding/removing/renaming .go files
-                                        # or changing imports
+bazel build //...
+bazel test --config=ci //...
+bazel run //:gazelle && git status --porcelain      # must print nothing
+go mod tidy && git diff --exit-code go.mod go.sum   # must print nothing
+git diff origin/main | grep -nE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|\.internal'  # review hits for real hosts
 ```
 
-Notes:
-- After adding a new Go file, new import, or new package, run
-  `bazel run //:gazelle` rather than hand-editing `BUILD.bazel` deps — the
-  existing `BUILD.bazel` files are gazelle-generated (comments like
-  `#keep` and `#gazelle:exclude empty.go` mark the few manual exceptions).
-- New third-party Go dependencies: add to `go.mod` first (`go get ...`),
-  then add the corresponding `com_github_...`/`org_...` repo name to the
-  `use_repo(go_deps, ...)` list in `MODULE.bazel`, then re-run gazelle.
-  `MODULE.bazel.lock` is generated — don't hand-edit it.
-- `bazel-bin`, `bazel-house`, `bazel-out`, `bazel-testlogs` at the repo root
-  are symlinks into the Bazel cache, gitignored. Never edit through them.
-- Each `api/*` package (`api`, `api/command`, `api/device`, `api/trait`)
-  has an `empty.go` containing just `package <name>` — this exists solely so
-  `gopls`/`go build` treat the directory as a valid Go package before/without
-  the proto-generated code; gazelle is told to exclude it via
-  `#gazelle:exclude empty.go`. Leave this pattern alone when adding new
-  proto-only packages.
-- There is no CI configured in this repo (no `.github/workflows`). Running
-  `bazel build //...` / `bazel test //...` locally is the only verification
-  signal — do it before calling work done.
-- `bridges/airthings` only builds on Linux
-  (`target_compatible_with = ["@platforms//os:linux"]`, due to the tinygo
-  BLE stack). Don't be surprised if it's skipped/fails on macOS — that's
-  expected, not a regression.
-- `bazel build --config=rpi1 //bridges/<name>` cross-compiles a pure-Go bridge for a
-  Raspberry Pi 1 (ARMv6, GOARM=6) via `//platforms:linux_arm6`. rules_go maps GOARCH=arm to
-  `@platforms//cpu:armv7`, so that platform must use `cpu:armv7` plus the `arm:6` constraint
-  (plain `cpu:arm` matches no Go toolchain). CGO bridges (airthings, housed) can't use it.
-  There's no OCI image for arm6 (distroless has no armv6 variant); ship the bare binary.
+CI (`.github/workflows/ci.yml`) runs the tests and the two hygiene checks;
+run them yourself before pushing rather than discovering them there.
 
-## Adding a new bridge
+- After adding or renaming a Go file, an import or a package, run
+  `bazel run //:gazelle` instead of editing `BUILD.bazel` by hand.
+- A new third-party dependency: `go get`, add its `com_github_...`/`org_...`
+  name to `use_repo(go_deps, ...)` in `MODULE.bazel`, then run gazelle.
+  `MODULE.bazel.lock` is generated; don't edit it. `bazel mod tidy` drops
+  `org_golang_google_genproto_googleapis_rpc` from `use_repo`, which breaks
+  `api_go_proto`: re-add it and don't commit the removal.
+- Each `api/*` package has an `empty.go` (just `package <name>`, excluded from
+  gazelle) so editors treat it as a package. Keep that for new proto-only
+  packages.
+- `bridges/airthings` builds only on Linux, so it is skipped on macOS. That is
+  expected. `bazel build --config=rpi1 //bridges/<name>` cross-compiles a
+  pure-Go bridge for a Raspberry Pi 1; CGO targets can't use it.
+- Never edit through the `bazel-*` symlinks at the root.
 
-Look at `bridges/example` first — its `README.md` says explicitly it exists
-to demonstrate bridge usage patterns. `bridges/omada` and
-`bridges/tesla-charger` are good real-world references (poll-based HTTP
-APIs); `bridges/example` shows the signal-driven / event-based shape.
+### What counts as verified
 
-The shape is consistent across every bridge:
-1. `main.go`: set up zap logger, load config via viper (config name matches
-   the bridge, search paths are `/etc/house`, `$HOME/.config/house`, `.`;
-   see the `*.example.yaml` in each bridge dir for the expected shape),
-   generate+persist a `bridge.id` UUID on first run if missing, construct
-   `bridge.NewService(logger)`, construct the bridge type, call
-   `svc.RegisterHandler(handlerImpl, bridgeProto)`, start the handler's
-   `Run(ctx)` loop (goroutine), then `bridge.NewServer(logger, svc).ServeOnPort(...)`.
-2. A type implementing `bridge.Handler` (`service/bridge/service.go`):
-   `SetBridgeConfig`, `ProcessCommand`, `Refresh`. Poll-based bridges also
-   run a ticker loop calling `Refresh` on an interval and pushing changes via
-   `svc.UpdateDevice(...)`; event-based bridges push updates as events
-   arrive.
-3. Call `svc.UpdateDevice`/`svc.UpdateBridge`/`svc.RemoveDevice` whenever
-   real state changes — `Service` diffs against its cache
-   (`proto.Equal`) and only fans out an `Update` to subscribers when
-   something actually changed, so it's safe (if slightly wasteful) to call
-   these liberally.
-4. New bridge directory needs its own `BUILD.bazel` (`go_library` +
-   `go_binary`, generate with gazelle), a `README.md`, and a
-   `<name>.example.yaml` showing the config shape.
-5. When building each `device.Device`, set `Config.Name` from whatever
-   natural human-readable name the upstream protocol/config already gives
-   you (a friendly name, hostname, configured device name, etc.) — keep it
-   distinct from `Address.Address`, which is documented in
-   `api/device/device.proto` as the *network* address the bridge reaches
-   the device at (host/IP/MAC/UDN), not a display name. Skipping
-   `Config.Name` isn't just a missing nice-to-have: `service/adminui`
-   falls back to the raw `Device.Id` (often an IEEE address, MAC, or
-   serial number) when it's unset, so the device shows up unreadably in
-   the UI. This exact bug hit zigbee, omada, apc-ups, and zwave (missing
-   `Config.Name` despite a name being in hand) and frigate (worse:
-   `Address.Address` was set to the camera's name instead of its network
-   endpoint) — see git history around 2026-09-30 for the fix.
+- A passing build is not verification of behaviour. Run the thing: start the
+  binary, drive it with `bridgecli` or `grpcurl`, or write a test that fails
+  without your change. A probe that gives the same answer before and after
+  your change proves nothing.
+- "Tested on real hardware", "deployed", "this feature is missing" and "this is a
+  known bug" are claims. Check them with `grep` or against the live system
+  before repeating them in a PR, a doc or `TODO.md`. Before saying something is
+  or isn't deployed, look at the running system.
+- Say what you did not verify: a path never run against a real device, or a
+  skipped test.
+- Concurrency changes need `-race`. Tests with goroutines assert on final state
+  after `Wait()`, never on timing, and must survive repeated runs
+  (`--runs_per_test=50`).
 
-## Proto/API conventions (`api/`)
+## Code conventions
 
-- Package layout: `api` (top-level Bridge/House/Update contracts),
-  `api/device` (device *shapes*, e.g. `Light`, `Thermostat`, composed of
-  traits), `api/command` (things you can *send* to a device), `api/trait`
-  (reusable capability building blocks, each with an `Attributes` message
-  and a `State` message). Read `api/README.md` and `api/trait/README.md`
-  before adding new device types or traits.
-- A trait's `Attributes` describes what's *possible*; its `State` describes
-  what's *currently true*. Keep new traits consistent with this split.
-- Proto files use `syntax = "proto3"`, package `faltung.house.api.<dir>`,
-  and an explicit `go_package` option matching the Go import path.
-- Errors returned from gRPC-facing code should be `google.golang.org/grpc/status`
-  errors with an appropriate `codes.*`, not bare `errors.New`. Bridge-level
-  sentinel errors live in `service/bridge/error.go`
-  (`ErrUnsupportedCommand`, `ErrInvalidTimezone`, ...) — reuse those from
-  `Handler.ProcessCommand` implementations rather than inventing new ones
-  per bridge unless the situation genuinely differs.
-
-## Go code conventions
-
-- Logging: `go.uber.org/zap`, always structured
-  (`logger.Error("unable to X", zap.Error(err), zap.String("device_id", id))`),
-  never `fmt.Print*`/`log.*` in library or service code. `zap.NewDevelopment()`
+- **Logging:** `go.uber.org/zap`, structured
+  (`logger.Error("unable to X", zap.Error(err), zap.String("device_id", id))`).
+  No `fmt.Print*` or `log.*` in library or service code. `zap.NewDevelopment()`
   in `main()`, `zaptest.NewLogger(t)` in tests.
-- Config: `github.com/spf13/viper` for bridge config (YAML), read via
-  `viper.GetString`/`GetInt`/etc. and persisted back with `viper.WriteConfig()`
-  when a bridge needs to save generated state (e.g. a new bridge ID). CLIs
-  use `github.com/spf13/cobra` (see `clients/bridgecli/cmd`).
-- Protobuf messages: treat them as owned by whoever last called
-  `proto.Clone` — `service/bridge/service.go`'s `Service` clones on both
-  write (`UpdateDevice`) and read (`getDevice`/`getDevices`) so callers
-  never get a reference that internal state can mutate out from under them.
-  Preserve this pattern in new code that caches proto messages.
-- Import grouping (goimports, local prefix `github.com/rmrobinson/house`
-  per `.vscode/settings.json`): stdlib, then third-party, then
-  `github.com/rmrobinson/house/...` last, each in its own blank-line-separated
-  block. `gofumpt` is the configured formatter in editor settings; if it's
-  not installed, plain `gofmt` plus matching the existing import grouping by
-  hand is the fallback.
-- The root `api` package is conventionally imported as `api2` (e.g.
-  `api2 "github.com/rmrobinson/house/api"`) to leave `api` free for a local
-  variable/param name and to disambiguate from `api/device`, `api/command`,
-  etc. imported alongside it. Follow this alias when a file imports the root
-  `api` package together with its subpackages.
-- Comments: exported types/functions get a doc comment; avoid narrating
-  obvious code. `// TODO:` comments are used in this codebase to flag known
-  gaps (e.g. a race condition in `service/bridge/api.go`'s `StreamUpdates`)
-  — check nearby TODOs before "fixing" something that's actually a known,
-  deliberately-deferred issue, and don't silently delete a TODO without
-  actually resolving what it describes.
+- **Config:** viper YAML, searched in `/etc/house`, `$HOME/.config/house`, `.`.
+  Generated state (a new `bridge.id`) is written back with
+  `configutil.PersistValue`/`PersistValues`, never `viper.WriteConfig()`, which
+  would clobber comments and `!secret` references. Credentials go in a sibling
+  `<name>.secrets.yaml` as `!secret <name>`. mTLS is opt-in as
+  `<service>.tls.*`: cert, key and CA together, or none.
+- **Ports** are declared in `main.go`: a `viper.SetDefault`, one place that
+  resolves them and checks for conflicts, and a synchronous `net.Listen` that is
+  fatal on failure. No port constants in feature files.
+- **Protobuf messages:** whoever last called `proto.Clone` owns the message.
+  `service/bridge.Service` clones on write and read; keep that when caching
+  protos.
+- **Imports:** stdlib, third-party, then `github.com/rmrobinson/house/...`, in
+  separate blocks (`gofumpt`, or `gofmt` as fallback). Import the root `api`
+  package as `api2`.
+- **Comments:** doc comments on exported identifiers; don't narrate obvious code.
+  Check nearby `// TODO:` comments before "fixing" a known deferred issue, and
+  never delete one without resolving what it describes.
+- **Errors** from gRPC-facing code are `status` errors with a `codes.*`.
+  Contract conventions, the trait model and error sentinels are in
+  `api/README.md`.
+- **Tests:** `bazel test`, `testify/assert`, `zaptest`. Stub HTTP APIs with
+  `httptest` (see `bridges/tesla-charger/charger_test.go`) rather than mocking
+  the client. `service/bridge/source_test.go` shows how to test concurrent
+  pub/sub.
 
-## Testing
+## Design rules
 
-- Standard `go test` via Bazel (`bazel test //...`), using
-  `github.com/stretchr/testify/assert` and `zaptest.NewLogger(t)`.
-- For bridges that call an HTTP API, stub it with `net/http/httptest` rather
-  than mocking the client (see `bridges/tesla-charger/charger_test.go`).
-- `service/bridge/source_test.go` shows the pattern for testing the
-  concurrent pub/sub `Source`/`Sink` type — heavy use of goroutines +
-  `sync.WaitGroup`, asserting on final state after `Wait()`, not on
-  intermediate timing.
+- Everything is a gRPC service speaking `api/`. Clients use only that API.
+- Code protocol clients to the documented contract, not to one server's
+  incidental behaviour.
+- Long-lived stream consumers use `service/lib/bridgeconn` (jittered backoff),
+  not a hand-rolled retry loop. A bridge whose devices can't take overlapping
+  commands uses `bridge.CommandLane`.
+- Notifications and messages address a recipient ID, never a raw address; the
+  notification service owns which channel reaches whom.
+- Security-sensitive actions (doors, locks, PINs) fail closed when unconfigured.
+- Server-rendered UIs use `html/template` and htmx, with shared parts in
+  `service/lib` and vendored assets (no CDN).
 
-## House service persistence (`service/house/db`)
+## Read before working on
 
-- SQLite via `github.com/mattn/go-sqlite3`, migrations via
-  `golang-migrate/migrate/v4`, embedded with `//go:embed migrations/*.sql`
-  and run automatically in `db.NewDatabase`. Add new migrations as a new
-  numbered pair (`00000N_description.up.sql` / `.down.sql`) in
-  `service/house/db/migrations` — never edit an already-numbered migration
-  that could have run against someone's existing DB.
+- **A bridge or a device quirk:** `bridges/README.md` has the new-bridge checklist
+  and a list of device-specific gotchas (zigbee2mqtt, Hue, Inovelli, ...).
+- **The protos, traits or commands:** `api/README.md` and `api/trait/README.md`.
+- **The house database:** `service/house/README.md` (migration rules).
+- **Anything planned:** `TODO.md`. Keep it accurate; tick or rewrite an item in
+  the same PR that finishes it, and otherwise leave it alone.
 
-## Git / commit conventions
+## Git workflow
 
-- Commit subjects are short, imperative, present-tense (`"Add the /etc
-  config path"`, `"Cleanup and standardize bridges"`) — no conventional-commit
-  prefixes in use.
-- History shows a feature-branch-per-change + PR-merge workflow even though
-  this is a personal repo (`Merge pull request #16 from
-  rmrobinson/standardize-bridge-configs`). Follow that pattern rather than
-  committing straight to `main` unless told otherwise.
-- Don't commit `TODO.md` changes casually — it's the author's own running
-  checklist of sensor/config integration work; only touch it if asked to or
-  if you complete an item it lists.
+- Never commit or push to `main` (it is protected by a ruleset requiring a PR
+  and passing CI). Branch first, even for a one-line fix, and open a PR. Commit
+  subjects are short, imperative and present-tense, with no prefixes.
+- Fetch `origin/main` before branching and before choosing anything numbered
+  (proto field numbers, migration numbers). A stale local `main` has caused
+  collisions.
+- Use a separate git worktree when other sessions may be using the main
+  checkout, and check `git rev-parse HEAD` before trusting a diff range there.
+- If a rebase conflicts in code `main` also changed independently, abort and
+  merge `main` once at its tip instead.
+- Docs that describe code (`README.md`, per-package READMEs) change in the same
+  PR as the code.

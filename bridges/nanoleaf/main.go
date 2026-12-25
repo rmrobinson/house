@@ -20,7 +20,7 @@ func main() {
 	}
 
 	viper.SetConfigType("yaml")
-		viper.SetDefault("bridge.listen_port", 17015)
+		viper.SetDefault("bridge.listen_port", 17017)
 
 	configPath, err := configutil.FindConfigFile("nanoleaf", "yaml", []string{"/etc/house", "$HOME/.config/house", "."})
 	if err != nil {

@@ -1,6 +1,6 @@
 bridge:
   id: "<bridge ID>"
-  listen_port: 17015
+  listen_port: 17017
   # Optional: mutual TLS for this bridge's gRPC server. Leave all three
   # blank (the default) to serve plaintext gRPC. cert_file/key_file are
   # this bridge's own identity; client_ca_file is the CA (e.g. step-ca's
