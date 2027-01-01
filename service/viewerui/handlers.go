@@ -105,6 +105,7 @@ func (s *Server) handleBuilding(w http.ResponseWriter, r *http.Request) {
 		}
 		floorID = room.GetFloorId()
 		rv := roomToDetail(room, s.metrics != nil)
+		s.markPinned(&rv)
 		data.Room = &rv
 	}
 
@@ -156,6 +157,7 @@ func (s *Server) selectRoom(r *http.Request, panel *floorPanelView, roomID strin
 		return nil, err
 	}
 	rv := roomToDetail(room, s.metrics != nil)
+	s.markPinned(&rv)
 	return &rv, nil
 }
 
@@ -170,7 +172,9 @@ func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/buildings/"+room.GetBuildingId()+"?room="+url.QueryEscape(room.GetId()), http.StatusSeeOther)
 		return
 	}
-	s.renderFragment(w, "room_detail", roomToDetail(room, s.metrics != nil))
+	rv := roomToDetail(room, s.metrics != nil)
+	s.markPinned(&rv)
+	s.renderFragment(w, "room_detail", rv)
 }
 
 // handleCamera swaps the detail pane for a <video> that negotiates WHEP
@@ -352,7 +356,7 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		s.renderDeviceRow(w, r, id, err)
 		return
 	}
-	s.renderFragment(w, "device_row", deviceToView(d))
+	s.renderFragment(w, "device_row", s.viewOf(d))
 }
 
 // renderDeviceRow re-renders id's row from current state with err inline, so
@@ -364,7 +368,7 @@ func (s *Server) renderDeviceRow(w http.ResponseWriter, r *http.Request, id stri
 		s.httpError(w, r, err)
 		return
 	}
-	dv := deviceToView(cur)
+	dv := s.viewOf(cur)
 	dv.Error = houseview.Message(err)
 	s.renderFragment(w, "device_row", dv)
 }

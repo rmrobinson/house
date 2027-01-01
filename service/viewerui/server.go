@@ -42,6 +42,10 @@ type Server struct {
 	// until configured, which refuses every gated action.
 	doorPIN *pinGate
 
+	// pins is the ordered list of devices pinned to the overview; never nil.
+	// main wires it to the config file, so pins survive a restart.
+	pins *pinStore
+
 	// ctx is what the hubs run under.
 	ctx context.Context
 
@@ -76,6 +80,7 @@ func newServer(ctx context.Context, logger *zap.Logger, house api2.HouseServiceC
 		bridge:         bridge,
 		ctx:            ctx,
 		iceServersJSON: "[]",
+		pins:           newPinStore(nil, nil),
 		roomHubs:       map[string]*hub.Hub[*api2.HouseUpdate]{},
 		devHub: hub.New(logger, func(ctx context.Context) (func() (*api2.Update, error), error) {
 			stream, err := bridge.StreamUpdates(ctx, &api2.StreamUpdatesRequest{})
@@ -127,6 +132,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /rooms/{id}/camera/{device_id}/whep", s.handleWHEP)
 	mux.HandleFunc("GET /devices/{id}/sparklines", s.handleSparklines)
 	mux.HandleFunc("POST /devices/{id}/commands", s.handleDeviceCommand)
+	mux.HandleFunc("POST /devices/{id}/pin", s.handlePin)
+	mux.HandleFunc("POST /buildings/{id}/pins/{device_id}/move", s.handlePinMove)
 	return protect(mux)
 }
 

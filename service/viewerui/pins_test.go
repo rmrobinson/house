@@ -1,0 +1,395 @@
+package main
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	api2 "github.com/rmrobinson/house/api"
+	apiDevice "github.com/rmrobinson/house/api/device"
+	apiTrait "github.com/rmrobinson/house/api/trait"
+)
+
+const fromOverview = "http://house.example/buildings/b1/overview"
+
+// postFrom is post, htmx-style, as if made from the page at currentURL.
+func postFrom(s *Server, path, body, currentURL string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("HX-Request", "true")
+	if currentURL != "" {
+		r.Header.Set("HX-Current-URL", currentURL)
+	}
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, r)
+	return rec
+}
+
+// twoPinnable puts a lamp (room Bath) and a speaker (no room) on the house.
+func twoPinnable(house *fakeHouse, bridge *fakeBridge) (*apiDevice.Device, *apiDevice.Device) {
+	l, sp := lamp(false), speaker("Den", false, true, true)
+	house.setExtraDevice(l)
+	bridge.listed = []*apiDevice.Device{l, sp}
+	bridge.devices = map[string]*apiDevice.Device{l.GetId(): l, sp.GetId(): sp}
+	return l, sp
+}
+
+func TestBuildPinnedFollowsPinOrderAndSkipsUnknownDevices(t *testing.T) {
+	l, sp := lamp(false), speaker("Den", false, true, true)
+	snap := houseSnapshot{
+		Building: &api2.Building{Id: "b1"},
+		Floors:   []*api2.Floor{{Id: "f1"}},
+		Rooms: map[string][]*api2.Room{"f1": {
+			{Id: "r1", Config: &api2.Room_Config{Name: "Bath"}, Devices: []*apiDevice.Device{l}},
+		}},
+		Devices: []*apiDevice.Device{l, sp},
+		Pinned:  []string{"speaker-Den", "gone", "lamp"},
+	}
+	pv := buildPinned(snap)
+
+	require.Len(t, pv.Items, 2, "a pin with no device is skipped")
+	assert.Equal(t, "speaker-Den", pv.Items[0].Device.ID)
+	assert.Equal(t, "Unassigned", pv.Items[0].Room, "not linked to a room")
+	assert.True(t, pv.Items[0].First)
+	assert.False(t, pv.Items[0].Last)
+	assert.Equal(t, "lamp", pv.Items[1].Device.ID)
+	assert.Equal(t, "Bath", pv.Items[1].Room)
+	assert.True(t, pv.Items[1].Last)
+	assert.True(t, pv.Items[1].Device.Pinned)
+	assert.Equal(t, "b1", pv.BuildingID)
+}
+
+func TestBuildPinnedNoPins(t *testing.T) {
+	pv := buildPinned(houseSnapshot{Building: &api2.Building{Id: "b1"}})
+	assert.Empty(t, pv.Items)
+}
+
+func TestOverviewHasAnEmptyPinnedBox(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	body := get(s, "/buildings/b1/overview").Body.String()
+	assert.Contains(t, body, `id="pinned"`)
+	assert.Contains(t, body, "Nothing pinned")
+	assert.Less(t, strings.Index(body, `id="pinned"`), strings.Index(body, `id="overview"`), "PINNED comes first")
+}
+
+func TestOverviewShowsPinnedDevicesWithControlsAndMoveArrows(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("speaker-Den"))
+	require.NoError(t, s.pins.Pin("lamp"))
+
+	body := get(s, "/buildings/b1/overview").Body.String()
+
+	assert.NotContains(t, body, "Nothing pinned")
+	assert.Less(t, strings.Index(body, `id="device-speaker-Den"`), strings.Index(body, `id="device-lamp"`), "pin order")
+	assert.Contains(t, body, `hx-post="/devices/lamp/commands"`, "the normal controls are there")
+	assert.Contains(t, body, "Bath", "the room label")
+	assert.Contains(t, body, "Unassigned")
+	assert.Contains(t, body, `hx-post="/buildings/b1/pins/lamp/move"`)
+	assert.Contains(t, body, `aria-label="Move Lamp up"`)
+	// First item's up and last item's down are disabled.
+	assert.Regexp(t, `id="pin-up-speaker-Den" disabled`, body)
+	assert.Regexp(t, `id="pin-down-lamp" disabled`, body)
+	assert.NotRegexp(t, `id="pin-up-lamp" disabled`, body)
+}
+
+func TestPinFromRoomPageFlipsTheStar(t *testing.T) {
+	s, _, _ := startTestServer(t)
+
+	page := get(s, "/buildings/b1?room=r1").Body.String()
+	assert.Contains(t, page, `aria-label="Pin Lamp"`)
+	assert.NotContains(t, page, `hx-post="/devices/cam1/pin"`, "cameras have nothing to pin")
+
+	rec := postFrom(s, "/devices/lamp/pin", "pinned=true", "http://house.example/buildings/b1?room=r1")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `aria-label="Unpin Lamp"`)
+	assert.Contains(t, rec.Body.String(), `id="device-lamp"`, "answers with the row, not the box")
+	assert.Empty(t, rec.Header().Get("HX-Retarget"))
+	assert.Equal(t, []string{"lamp"}, s.pins.IDs())
+	assert.Contains(t, get(s, "/buildings/b1?room=r1").Body.String(), `aria-label="Unpin Lamp"`, "the room page renders the pin")
+
+	rec = postFrom(s, "/devices/lamp/pin", "pinned=false", "http://house.example/buildings/b1?room=r1")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `aria-label="Pin Lamp"`)
+	assert.Empty(t, s.pins.IDs())
+}
+
+func TestPinFromOverviewAnswersWithTheWholeBox(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+
+	rec := postFrom(s, "/devices/lamp/pin", "pinned=true", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "#pinned", rec.Header().Get("HX-Retarget"))
+	assert.Equal(t, "outerHTML", rec.Header().Get("HX-Reswap"))
+	assert.Contains(t, rec.Body.String(), `id="pinned"`)
+	assert.Contains(t, rec.Body.String(), `id="device-lamp"`)
+
+	rec = postFrom(s, "/devices/lamp/pin", "pinned=false", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Nothing pinned")
+	assert.NotContains(t, rec.Body.String(), `id="device-lamp"`)
+	assert.Empty(t, s.pins.IDs())
+}
+
+func TestUnpinFromOverviewWorksForADeviceThatHasVanished(t *testing.T) {
+	s, _, bridge := startTestServer(t)
+	bridge.getErr = errors.New("device gone")
+	require.NoError(t, s.pins.Pin("ghost"))
+
+	rec := postFrom(s, "/devices/ghost/pin", "pinned=false", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Empty(t, s.pins.IDs())
+}
+
+func TestPinRejections(t *testing.T) {
+	s, _, bridge := startTestServer(t)
+
+	assert.Equal(t, http.StatusForbidden, post(s, "/devices/lamp/pin", "pinned=true", false).Code, "CSRF guard applies")
+	assert.Equal(t, http.StatusBadRequest, post(s, "/devices/lamp/pin", "pinned=maybe", true).Code)
+	assert.Equal(t, http.StatusBadRequest, post(s, "/devices/lamp/pin", "", true).Code)
+	assert.Equal(t, http.StatusBadRequest, post(s, "/devices/cam1/pin", "pinned=true", true).Code, "a camera has nothing to control")
+
+	bridge.getErr = errors.New("no such device")
+	assert.GreaterOrEqual(t, post(s, "/devices/nope/pin", "pinned=true", true).Code, 400, "unknown devices can't be pinned")
+	assert.Empty(t, s.pins.IDs(), "none of that pinned anything")
+}
+
+func TestPinReportsAFailureToSaveAndKeepsPinsAsTheyWere(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	s.pins = newPinStore(nil, func([]string) error { return errors.New("read-only file system") })
+
+	rec := postFrom(s, "/devices/lamp/pin", "pinned=true", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), pinSaveFailed)
+	assert.NotContains(t, rec.Body.String(), "read-only", "the raw error stays in the log")
+	assert.Empty(t, s.pins.IDs())
+
+	rec = postFrom(s, "/devices/lamp/pin", "pinned=true", "http://house.example/buildings/b1?room=r1")
+	assert.Contains(t, rec.Body.String(), pinSaveFailed)
+	assert.Contains(t, rec.Body.String(), `aria-label="Pin Lamp"`, "the star still says pin: nothing changed")
+}
+
+func TestPinMove(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("lamp"))
+	require.NoError(t, s.pins.Pin("speaker-Den"))
+
+	rec := postFrom(s, "/buildings/b1/pins/speaker-Den/move", "dir=up", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, []string{"speaker-Den", "lamp"}, s.pins.IDs())
+	body := rec.Body.String()
+	assert.Contains(t, body, `id="pinned"`, "the whole box comes back")
+	assert.Less(t, strings.Index(body, `id="device-speaker-Den"`), strings.Index(body, `id="device-lamp"`))
+	assert.Regexp(t, `id="pin-up-speaker-Den" disabled`, body, "arrows follow the new positions")
+
+	rec = postFrom(s, "/buildings/b1/pins/speaker-Den/move", "dir=up", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code, "moving the first item up is a no-op, not an error")
+	assert.Equal(t, []string{"speaker-Den", "lamp"}, s.pins.IDs())
+
+	rec = postFrom(s, "/buildings/b1/pins/speaker-Den/move", "dir=down", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, []string{"lamp", "speaker-Den"}, s.pins.IDs())
+}
+
+func TestPinMoveRejections(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("lamp"))
+
+	assert.Equal(t, http.StatusForbidden, post(s, "/buildings/b1/pins/lamp/move", "dir=up", false).Code, "CSRF guard applies")
+	assert.Equal(t, http.StatusBadRequest, postFrom(s, "/buildings/b1/pins/lamp/move", "dir=sideways", fromOverview).Code)
+	assert.Equal(t, http.StatusBadRequest, postFrom(s, "/buildings/b1/pins/lamp/move", "", fromOverview).Code)
+}
+
+// Unpinned in another tab since this page drew it: a 4xx would not be swapped
+// (htmx ignores it), leaving a dead button, so the answer is the current box.
+func TestPinMoveOfAnUnpinnedDeviceResyncsTheStalePage(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("lamp"))
+
+	rec := postFrom(s, "/buildings/b1/pins/speaker-Den/move", "dir=up", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `id="device-lamp"`)
+	assert.NotContains(t, rec.Body.String(), `id="device-speaker-Den"`)
+	assert.Equal(t, []string{"lamp"}, s.pins.IDs())
+}
+
+func TestPinMoveStepsOverAPinWhoseDeviceIsGone(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	for _, id := range []string{"lamp", "gone", "speaker-Den"} {
+		require.NoError(t, s.pins.Pin(id))
+	}
+
+	rec := postFrom(s, "/buildings/b1/pins/speaker-Den/move", "dir=up", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, []string{"speaker-Den", "gone", "lamp"}, s.pins.IDs(), "the press moved the row the viewer sees")
+}
+
+func TestPinMoveReportsAFailureToSave(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	s.pins = newPinStore([]string{"lamp", "speaker-Den"}, func([]string) error { return errors.New("read-only file system") })
+
+	rec := postFrom(s, "/buildings/b1/pins/speaker-Den/move", "dir=up", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), pinSaveFailed)
+	assert.Equal(t, []string{"lamp", "speaker-Den"}, s.pins.IDs())
+}
+
+// Pinning only moves a row; it must never turn the garage door's PIN prompt
+// into a plain button.
+func TestPinnedGarageDoorStillAsksForThePIN(t *testing.T) {
+	s, _, bridge := startTestServer(t)
+	door := garageDoor(apiTrait.OpenClose_POSITION_CLOSED, true)
+	bridge.listed = []*apiDevice.Device{door}
+	bridge.devices = map[string]*apiDevice.Device{door.GetId(): door}
+
+	rec := postFrom(s, "/devices/garage1/pin", "pinned=true", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Contains(t, body, `id="device-garage1"`)
+	assert.Contains(t, body, `type="password"`, "OPEN still sits behind the PIN field")
+	assert.Contains(t, body, `name="door" value="open"`)
+	assert.NotContains(t, body, `hx-vals='{"door": "open"}'`, "no PIN-less open button")
+}
+
+func TestPinnedCommandResponseKeepsTheRowAndItsHeaderInThePage(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("lamp"))
+
+	// A command replaces only the device's own row; the room label and
+	// arrows live in a separate header row, so they survive.
+	rec := postFrom(s, "/devices/lamp/commands", "on=true", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "[ ON ]")
+	assert.Contains(t, rec.Body.String(), `aria-label="Unpin Lamp"`, "still shows as pinned")
+	assert.NotContains(t, rec.Body.String(), "pin-head")
+}
+
+func TestOverviewEventsPushPinnedDevicesRowsOnly(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	l, sp := twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("lamp"))
+
+	srv := httptest.NewServer(s.routes())
+	t.Cleanup(srv.Close)
+	resp, err := http.Get(srv.URL + "/buildings/b1/overview/events")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	done := make(chan string, 1)
+	go func() {
+		var got strings.Builder
+		buf := make([]byte, 4096)
+		for {
+			n, err := resp.Body.Read(buf)
+			got.Write(buf[:n])
+			if strings.Contains(got.String(), `id="device-lamp"`) || err != nil {
+				done <- got.String()
+				return
+			}
+		}
+	}()
+	push := func(d *apiDevice.Device) {
+		select {
+		case bridge.updates <- &api2.Update{Action: api2.Update_CHANGED, Update: &api2.Update_DeviceUpdate{DeviceUpdate: &api2.DeviceUpdate{DeviceId: d.GetId(), Device: d}}}:
+		default:
+		}
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case got := <-done:
+			assert.Contains(t, got, `hx-swap-oob="true"`)
+			assert.Contains(t, got, `aria-label="Unpin Lamp"`)
+			assert.NotContains(t, got, `id="device-speaker-Den"`, "an unpinned device isn't pushed")
+			return
+		case <-time.After(50 * time.Millisecond):
+			push(sp)
+			push(l)
+		case <-deadline:
+			t.Fatal("no pinned row pushed")
+		}
+	}
+}
+
+func TestOverviewBuilding(t *testing.T) {
+	for _, tc := range []struct {
+		current string
+		want    string
+		ok      bool
+	}{
+		{"http://h/buildings/b1/overview", "b1", true},
+		{"https://h/buildings/b1/overview?x=1#frag", "b1", true},
+		{"http://h/buildings/b1", "", false},
+		{"http://h/buildings/b1/overview/trends", "", false},
+		{"http://h/rooms/r1", "", false},
+		{"http://h/buildings//overview", "", false},
+		{"", "", false},
+		{"::not a url", "", false},
+	} {
+		r := httptest.NewRequest("POST", "/", nil)
+		if tc.current != "" {
+			r.Header.Set("HX-Current-URL", tc.current)
+		}
+		got, ok := overviewBuilding(r)
+		assert.Equal(t, tc.ok, ok, tc.current)
+		assert.Equal(t, tc.want, got, tc.current)
+	}
+}
+
+// A pin whose device was missing when the page loaded has no row to update, so
+// its first update has to redraw the whole box.
+func TestOverviewEventsRedrawTheBoxWhenAHiddenPinComesBack(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	l := lamp(false)
+	require.NoError(t, s.pins.Pin("lamp")) // the house doesn't know the lamp yet
+
+	srv := httptest.NewServer(s.routes())
+	t.Cleanup(srv.Close)
+	resp, err := http.Get(srv.URL + "/buildings/b1/overview/events")
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	done := make(chan string, 1)
+	go func() {
+		var got strings.Builder
+		buf := make([]byte, 4096)
+		for {
+			n, err := resp.Body.Read(buf)
+			got.Write(buf[:n])
+			if strings.Contains(got.String(), `id="device-lamp"`) || err != nil {
+				done <- got.String()
+				return
+			}
+		}
+	}()
+	house.setExtraDevice(l) // the bridge is back
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case got := <-done:
+			assert.Contains(t, got, `id="pinned" hx-swap-oob="outerHTML"`, "the whole box, as an out-of-band swap")
+			return
+		case <-time.After(50 * time.Millisecond):
+			select {
+			case bridge.updates <- &api2.Update{Action: api2.Update_CHANGED, Update: &api2.Update_DeviceUpdate{DeviceUpdate: &api2.DeviceUpdate{DeviceId: "lamp", Device: l}}}:
+			default:
+			}
+		case <-deadline:
+			t.Fatal("the box was never redrawn")
+		}
+	}
+}

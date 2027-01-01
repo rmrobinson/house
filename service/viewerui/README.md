@@ -31,6 +31,8 @@ as `adminui.tls.*`.
 | `GET /rooms/{id}` | htmx detail pane: Properties grid, devices, VIEW CAMERA if a Camera is linked (a direct browser hit redirects to the full page) |
 | `GET /rooms/{id}/camera/{device_id}` | `<video>` + inline WHEP negotiation against `Camera.media_stream.state.url` |
 | `POST /devices/{id}/commands` | `on=true\|false` (OnOff) or `brightness=0-100` (BrightnessAbsolute, the dimmer slider) → `ExecuteCommand` → swaps the device row. Requires the `HX-Request` header (CSRF guard); other values are a 400 |
+| `POST /devices/{id}/pin` | `pinned=true\|false`: pin or unpin a device on the overview. Only devices with something to control can be pinned (not cameras). Answers with the device's row from a room page, or the whole PINNED box when made from the overview. Requires `HX-Request` |
+| `POST /buildings/{id}/pins/{device_id}/move` | `dir=up\|down`: move a pinned device one place; answers with the whole PINNED box. 404 if the device isn't pinned, 400 for another `dir`. Requires `HX-Request` |
 | `GET /devices/{id}/sparklines` | Charts for the device's numeric readings over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
 | `GET /buildings/{id}/overview/trends` | The overview's TRENDS box: whole-house charts over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
 | `GET /buildings/{id}/events` | SSE: `HouseService.StreamHouseUpdates` (occupancy dots, open room's grid, event log) + `BridgeService.StreamUpdates` (device rows) |
@@ -65,6 +67,45 @@ as `adminui.tls.*`.
   server has `WEATHER_PSK`); unset, or a reading older than 15 minutes, shows one
   placeholder tile saying why. The proto is vendored at
   `api/weather/v1/weather.proto` - weather-server stays the source of truth.
+
+## Pinned devices
+
+The overview opens with a PINNED box: the devices you use every day, each with
+its normal controls (toggle, dimmer, media, presets, garage door), so they don't
+need a trip through floor -> room. Tap `[ ☆ ]` beside a device in any room to
+pin it, `[ ★ ]` to unpin, and use `[ ▲ ]` / `[ ▼ ]` above a pinned device to
+reorder (no drag and drop: it doesn't work well on a phone).
+
+- **Shared, and stored here.** There is no user identity, so the list is
+  global to this viewerui: every phone and tablet sees the same pins in the
+  same order. It is a viewerui-only setting, so it is not stored with the device
+  or in housed. It lives in this service's own config file as
+  `viewerui.pinned_devices` (a list of device IDs, in display order), written
+  back with `configutil.PersistValue`, the way the bridges persist a learned
+  value. That patches just that one key, so `!secret` references (such as
+  `door_pin_hash`) are left alone and no resolved secret is ever written into
+  the file.
+- **Config sync.** `viewerui.yaml` is tracked in house-config, and
+  `deploy.sh --sync-config` overwrites the host's copy with the repo's, which
+  would reset the pins to whatever is committed. Run `pull-config.sh` first (or
+  commit the list) before syncing config.
+- **The config file must be writable** by the container, and so must its
+  directory: `PersistValue` writes a temp file beside it and renames it over the
+  file (falling back to an in-place write for a single-file Docker bind mount).
+  A change that can't be saved is not applied, and the box says so.
+- **A pin whose device is gone is kept.** A device missing from the house (its
+  bridge is down, or it was deleted) isn't shown, but stays in the list so it
+  comes back with the device. Moving a row steps over hidden pins. To drop one
+  for good, remove its ID from `pinned_devices`.
+- **Live.** The PINNED box is outside the overview's debounced re-render (so a
+  slider being dragged isn't reset): each pinned device's row is pushed on its
+  own when the device changes. If the pinned set changes (a pin, unpin or move
+  from another tab or phone, noticed on the stream's 20s heartbeat) or a pinned
+  device that was missing at load reappears, the whole box is pushed instead.
+  A room label is read when the box is drawn, so relinking a device to another
+  room shows up on the next such redraw or reload.
+- **Safety.** A pinned row is the same row as in the room, so the garage door
+  still asks for its PIN. Pinning only changes where a control is shown.
 
 ## Reading history (sparklines)
 
