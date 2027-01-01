@@ -37,3 +37,9 @@ viewerui:
     key_file: ""
     ca_file: ""
     server_name: ""
+  # Devices pinned to the overview's PINNED box, in display order. Managed from
+  # the UI ([ ☆ ] next to a device, [ ▲ ]/[ ▼ ] to reorder): viewerui writes
+  # this key back to this file, so the file must be writable. Running
+  # deploy.sh --sync-config from house-config overwrites the deployed list with
+  # the committed one; pull-config.sh first.
+  pinned_devices: []

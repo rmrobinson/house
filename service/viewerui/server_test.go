@@ -182,6 +182,12 @@ type fakeBridge struct {
 	updates chan *api2.Update
 	// devices, when it has the requested ID, is returned from GetDevice.
 	devices map[string]*apiDevice.Device
+	// listed is what ListDevices returns (the overview's all-devices list).
+	listed []*apiDevice.Device
+}
+
+func (f *fakeBridge) ListDevices(context.Context, *api2.ListDevicesRequest) (*api2.ListDevicesResponse, error) {
+	return &api2.ListDevicesResponse{Devices: f.listed}, nil
 }
 
 func (f *fakeBridge) GetDevice(_ context.Context, r *api2.GetDeviceRequest) (*apiDevice.Device, error) {

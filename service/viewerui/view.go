@@ -92,6 +92,11 @@ type deviceView struct {
 	ViewHref string
 	RowView  bool
 	Error    string
+	// CanPin is true when the device has something to control (and isn't a
+	// camera, whose player needs the room page), so it gets a pin star;
+	// Pinned is whether it is currently pinned to the overview.
+	CanPin bool
+	Pinned bool
 }
 
 // doorPINForm is a garage-door control which asks for the PIN before it sends
@@ -274,6 +279,8 @@ func deviceToView(d *apiDevice.Device) deviceView {
 		}
 		dv.CurrentPreset = mode.GetState().GetCurrentMode()
 	}
+	dv.CanPin = !dv.IsCamera && (dv.CanToggle || dv.CanDim || dv.CanControlMedia || dv.CanControlVolume ||
+		dv.CanOperateDoor || dv.CanTriggerDoor || len(dv.Presets) > 0)
 	return dv
 }
 

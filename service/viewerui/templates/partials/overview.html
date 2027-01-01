@@ -35,6 +35,23 @@ charts; see overview_trends.go. */}}
   {{else}}<li class="pad dim">No floors.</li>{{end}}</ul>
 </div>{{end}}
 
+{{/* pinned_box is the PINNED box: the devices pinned to the overview, each with
+its normal controls (the shared device_row). Not part of overview_top/rest - a
+live re-render of those would reset a slider being dragged - so its rows are
+updated one at a time by device_row_oob pushes (overview.go), and it is swapped
+whole (outerHTML on #pinned) by the pin and move routes (pins.go). Each item is
+its own <tbody>: a header row with the room and the move arrows, then the
+device's row, so a command's response (which replaces only the device row) never
+loses them. The arrow buttons have ids so htmx can put focus back after a move. */}}
+{{define "pinned_box"}}<div class="box" id="pinned"{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>
+  <div class="box-title">PINNED</div>
+  {{if .Error}}<div class="pad err">{{.Error}}</div>{{end}}
+  {{if .Items}}<table class="devices">{{$b := .BuildingID}}{{range .Items}}<tbody class="pin-item">
+    <tr class="pin-head"><td colspan="2"><span class="dim">{{.Room}}</span><span class="pin-move"><button class="action" id="pin-up-{{domid .Device.ID}}" {{if .First}}disabled{{end}} aria-label="Move {{.Device.Name}} up" hx-post="/buildings/{{$b}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "up"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this">[ ▲ ]</button><button class="action" id="pin-down-{{domid .Device.ID}}" {{if .Last}}disabled{{end}} aria-label="Move {{.Device.Name}} down" hx-post="/buildings/{{$b}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "down"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this">[ ▼ ]</button></span></td></tr>
+    {{template "device_row" .Device}}{{template "device_readings" .Device}}</tbody>{{end}}</table>
+  {{else}}<div class="pad dim">Nothing pinned. Use the [ ☆ ] next to a device in a room to pin it here.</div>{{end}}
+</div>{{end}}
+
 {{define "overview_oob"}}<div id="overview" hx-swap-oob="innerHTML">{{template "overview_top" .}}</div><div id="overview-rest" hx-swap-oob="innerHTML">{{template "overview_rest" .}}</div>{{end}}
 
 {{/* overview_trends is the TRENDS box's contents: loaded by htmx on page load

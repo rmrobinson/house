@@ -79,6 +79,9 @@
   tr.readings td::before { content: "\21b3"; margin-right: 0.5rem; color: var(--dim); }
   html:not(.hide-readings) table.devices tr:has(+ tr.readings:not([hidden])) td { border-bottom: none; }
   tr.readings[hidden], html.hide-readings tr.readings { display: none; }
+  table.devices tr.pin-head td { padding-bottom: 0; font-size: 0.78rem; border-bottom: none; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+  tr.pin-head .pin-move { display: inline-flex; gap: 0.3rem; }
+  tbody.pin-item + tbody.pin-item { border-top: 1px solid var(--line); }
   tr.sparks td { padding: 0 0.75rem 0.5rem 2rem; font-size: 0.72rem; }
   html:not(.hide-readings) table.devices tr.readings:not([hidden]):has(+ tr.sparks) td { border-bottom: none; }
   html.hide-readings tr.sparks { display: none; }

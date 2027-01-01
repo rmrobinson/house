@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,10 +37,12 @@ type houseSnapshot struct {
 	// usable one; WeatherNote then says why.
 	Weather     *weatherv1.WeatherReading
 	WeatherNote string
+	// Pinned is the pinned device IDs in display order (see pinstore.go).
+	Pinned []string
 }
 
 func (s *Server) loadSnapshot(ctx context.Context, buildingID string) (houseSnapshot, error) {
-	snap := houseSnapshot{Rooms: map[string][]*api2.Room{}}
+	snap := houseSnapshot{Rooms: map[string][]*api2.Room{}, Pinned: s.pins.IDs()}
 	var err error
 	if snap.Building, err = s.house.GetBuilding(ctx, &api2.GetBuildingRequest{Id: buildingID}); err != nil {
 		return snap, err
@@ -294,6 +297,11 @@ type overviewPageData struct {
 	ID       string
 	Name     string
 	Overview overviewView
+	// Pinned is the PINNED box. It is rendered outside the live-swapped
+	// overview bodies (like TRENDS), so a re-render can't reset a slider
+	// mid-drag; its rows update through per-device pushes instead. Built only
+	// for the page itself: the debounced re-render never shows it.
+	Pinned pinnedView
 	// Trends is whether to show the TRENDS box (a metrics server is configured).
 	Trends bool
 }
@@ -306,7 +314,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ov := buildOverview(snap)
-	s.renderPage(w, "overview", overviewPageData{ID: id, Name: ov.Name, Overview: ov, Trends: s.metrics != nil})
+	s.renderPage(w, "overview", overviewPageData{ID: id, Name: ov.Name, Overview: ov, Pinned: buildPinned(snap), Trends: s.metrics != nil})
 }
 
 // popupCamera is one camera in the motion popup.
@@ -377,6 +385,13 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 		s.httpError(w, r, err)
 		return
 	}
+	// What the PINNED box on this page shows, so a pin change made elsewhere,
+	// or a pinned device reappearing, can be pushed as the whole box.
+	lastPins := snap.Pinned
+	// unresolved: pins a reload already failed to show, so their updates
+	// don't each trigger another reload.
+	shown, unresolved := pinnedShown(buildPinned(snap)), map[string]bool{}
+
 	// exterior maps exterior room ID -> last seen occupied.
 	exterior := snap.exteriorRooms()
 	active := anyTrue(exterior)
@@ -413,6 +428,30 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// syncPinned pushes the whole PINNED box, current as of now. False only on
+	// a write error that should end the stream.
+	syncPinned := func() bool {
+		cur, err := s.loadSnapshot(ctx, buildingID)
+		if err != nil {
+			s.logger.Warn("overview: unable to refresh pinned devices", zap.String("building_id", buildingID), zap.Error(err))
+			return true
+		}
+		pv := buildPinned(cur)
+		pv.OOB = true
+		lastPins, shown = cur.Pinned, pinnedShown(pv)
+		unresolved = map[string]bool{}
+		for _, id := range lastPins {
+			if !shown[id] {
+				unresolved[id] = true
+			}
+		}
+		if !s.writeFragments(w, "pinned_box", pv) {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -423,6 +462,10 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
+			// Pins changed by another tab or phone show up here, within a heartbeat.
+			if !slices.Equal(s.pins.IDs(), lastPins) && !syncPinned() {
+				return
+			}
 
 		case hu := <-roomUpdates:
 			schedule()
@@ -452,8 +495,29 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 		case u := <-devUpdates:
 			// Thermostats, media, lights, UPSes, batteries and reachability
 			// all feed the overview; the debounce absorbs chatty telemetry.
-			if u.GetDeviceUpdate().GetDevice() != nil {
-				schedule()
+			d := u.GetDeviceUpdate().GetDevice()
+			if d == nil {
+				continue
+			}
+			schedule()
+			// A pinned device's row is live too: pushed by itself (the
+			// PINNED box isn't part of the debounced re-render), so a
+			// toggle made elsewhere shows up without touching a slider
+			// the viewer is dragging on another row.
+			if u.GetAction() != api2.Update_REMOVED && s.pins.Has(d.GetId()) {
+				// No row on this page to update (it was hidden at load, or was
+				// pinned since): redraw the whole box instead.
+				if (!shown[d.GetId()] && !unresolved[d.GetId()]) || !slices.Equal(s.pins.IDs(), lastPins) {
+					if !syncPinned() {
+						return
+					}
+					continue
+				}
+				dv := s.viewOf(d)
+				if !s.writeFragments(w, "device_row_oob", dv) || !s.writeFragments(w, "device_readings_oob", dv) {
+					return
+				}
+				flusher.Flush()
 			}
 
 		case <-weatherUpdates:
