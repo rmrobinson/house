@@ -77,9 +77,10 @@ type Agent struct {
 	// waterLeakNotification diff against - see their own doc comments. Device state updates
 	// arrive serialized off a.updates/handleBridgeUpdate already, but this is kept separate
 	// from mu (unsupportedDevices) since the two caches have nothing to do with each other.
-	notifyMu       sync.Mutex
-	knownDetection map[string]map[string]struct{} // device ID -> Detection.state.visible event_ids last reported
-	knownWaterLeak map[string]bool                // device ID -> Sensor.water.is_active last reported
+	notifyMu              sync.Mutex
+	knownDetection        map[string]map[string]struct{} // device ID -> Detection.state.visible event_ids last reported
+	knownWaterLeak        map[string]bool                // device ID -> Sensor.water.is_active last reported
+	knownButtonEventCount map[string]int64               // device ID -> Buttons.state.event_count last reported
 }
 
 // HouseServiceConfig is the optional HouseService dependency SYNC's
@@ -97,16 +98,17 @@ type HouseServiceConfig struct {
 // lookup) - see the Agent struct's own doc comment on houseCfg.
 func New(logger *zap.Logger, bridgeAddr string, bridgeTLS *grpcutil.ClientTLSConfig, relayClient relay.RelayServiceClient, agentID string, houseCfg HouseServiceConfig) *Agent {
 	return &Agent{
-		logger:             logger,
-		agentID:            agentID,
-		bridgeConn:         bridgeconn.New(logger, bridgeAddr, bridgeTLS),
-		relayClient:        relayClient,
-		houseCfg:           houseCfg,
-		updates:            make(chan *api2.Update, updateQueueSize),
-		unsupportedDevices: map[string]bool{},
-		mediaSessions:      map[string]context.CancelFunc{},
-		knownDetection:     map[string]map[string]struct{}{},
-		knownWaterLeak:     map[string]bool{},
+		logger:                logger,
+		agentID:               agentID,
+		bridgeConn:            bridgeconn.New(logger, bridgeAddr, bridgeTLS),
+		relayClient:           relayClient,
+		houseCfg:              houseCfg,
+		updates:               make(chan *api2.Update, updateQueueSize),
+		unsupportedDevices:    map[string]bool{},
+		mediaSessions:         map[string]context.CancelFunc{},
+		knownDetection:        map[string]map[string]struct{}{},
+		knownWaterLeak:        map[string]bool{},
+		knownButtonEventCount: map[string]int64{},
 	}
 }
 
@@ -232,10 +234,14 @@ func (a *Agent) applyBridgeUpdate(stream relay.RelayService_StateSyncClient, u *
 }
 
 // deviceNotification returns the proactive HomeGraph notification (if any) this update to d
-// should carry alongside its ReportState - detectionNotification and waterLeakNotification are
-// the only two sources right now, and no device kind translate.go supports can trigger both.
+// should carry alongside its ReportState - detectionNotification, buttonPressNotification and
+// waterLeakNotification are the only sources right now, and no device kind translate.go supports
+// can trigger more than one of them.
 func (a *Agent) deviceNotification(d *device.Device) (notification map[string]interface{}, eventID string, ok bool) {
 	if notification, eventID, ok = a.detectionNotification(d); ok {
+		return notification, eventID, true
+	}
+	if notification, eventID, ok = a.buttonPressNotification(d); ok {
 		return notification, eventID, true
 	}
 	return a.waterLeakNotification(d)
@@ -350,6 +356,52 @@ func (a *Agent) waterLeakNotification(d *device.Device) (notification map[string
 			"currentSensorState": "leak",
 		},
 	}, "", true
+}
+
+// buttonPressNotification builds an ObjectDetection notification for d if it's an admin-flagged
+// doorbell button (Config.google_home_doorbell, see doorbellToAction in translate.go) whose
+// Buttons.state.event_count has increased since the last update this agent saw. A press carries
+// no identity to report, so objects is always {"unclassified": 1} - the closest approximation
+// available, since Google documents no dedicated button-press notification shape (see
+// doorbellToAction's doc comment). Whether this actually triggers Google's announced-after-a-
+// doorbell-ring-chime behaviour without a camera present is untested.
+//
+// event_count resets to zero whenever the owning bridge restarts (Buttons.State's own doc
+// comment), independent of this agent's own lifecycle - so the baseline is seeded from the first
+// update this agent ever sees for d (no notification fires for it), rather than assumed to start
+// at zero, to avoid firing a spurious notification on every googlehome-agentd redeploy. A count
+// that drops below the stored baseline is treated the same way, as a silent resync rather than a
+// press: there's no reliable way to tell a real post-restart press apart from the reset itself
+// using event_count alone, and guessing wrong in the "is a press" direction here would mean
+// spurious ringing on every agent restart, which is worse than occasionally missing a press that
+// lands in that narrow window.
+func (a *Agent) buttonPressNotification(d *device.Device) (notification map[string]interface{}, eventID string, ok bool) {
+	if !d.GetConfig().GetGoogleHomeDoorbell() {
+		return nil, "", false
+	}
+	b := d.GetSensor().GetButtons()
+	if b == nil {
+		return nil, "", false
+	}
+
+	count := b.GetState().GetEventCount()
+
+	a.notifyMu.Lock()
+	last, known := a.knownButtonEventCount[d.GetId()]
+	a.knownButtonEventCount[d.GetId()] = count
+	a.notifyMu.Unlock()
+
+	if !known || count <= last {
+		return nil, "", false
+	}
+
+	return map[string]interface{}{
+		"ObjectDetection": map[string]interface{}{
+			"priority":           0,
+			"detectionTimestamp": b.GetState().GetLastActionTime().AsTime().UnixMilli(),
+			"objects":            map[string]interface{}{"unclassified": 1},
+		},
+	}, fmt.Sprintf("%s-%d", d.GetId(), count), true
 }
 
 // processRelayRequests handles every SYNC/QUERY/EXECUTE/disconnect request
@@ -492,12 +544,13 @@ func (a *Agent) processSyncRequest(ctx context.Context) *relay.SyncResponse {
 	var devices []*action.Device
 	a.mu.Lock()
 	for _, d := range listResp.GetDevices() {
-		if !d.GetConfig().GetGoogleHomeVisible() {
+		if !d.GetConfig().GetGoogleHomeVisible() && !d.GetConfig().GetGoogleHomeDoorbell() {
 			// Not opted in (housed's DeviceConfigOverlay, see
 			// Device.Config.google_home_visible's doc comment) - treated the
 			// same as a device translate.go can't map at all, so it's
 			// consistently excluded from both the SYNC response and
-			// applyBridgeUpdate's ReportState path below.
+			// applyBridgeUpdate's ReportState path below. google_home_doorbell
+			// alone also satisfies this gate - see its own doc comment for why.
 			a.unsupportedDevices[d.GetId()] = true
 			continue
 		}

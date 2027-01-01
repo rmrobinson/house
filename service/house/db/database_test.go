@@ -504,3 +504,26 @@ func TestDeviceConfig_PresenceTrackedRoundTrips(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, all["phone"].PresenceTracked)
 }
+
+func TestDeviceConfig_GoogleHomeDoorbellRoundTrips(t *testing.T) {
+	d := newTestDB(t)
+	ctx := context.Background()
+
+	_, err := d.SetDeviceConfig(ctx, DeviceConfig{ID: "button1", Name: "Porch Button"})
+	require.NoError(t, err)
+	got, err := d.GetDeviceConfig(ctx, "button1")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.False(t, got.GoogleHomeDoorbell)
+
+	_, err = d.SetDeviceConfig(ctx, DeviceConfig{ID: "button1", Name: "Porch Button", GoogleHomeDoorbell: true})
+	require.NoError(t, err)
+
+	got, err = d.GetDeviceConfig(ctx, "button1")
+	require.NoError(t, err)
+	assert.True(t, got.GoogleHomeDoorbell)
+
+	all, err := d.ListDeviceConfigs(ctx)
+	require.NoError(t, err)
+	assert.True(t, all["button1"].GoogleHomeDoorbell)
+}

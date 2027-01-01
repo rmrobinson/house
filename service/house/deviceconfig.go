@@ -74,9 +74,10 @@ func NewDeviceConfigOverlay(logger *zap.Logger, inner api2.BridgeServiceServer, 
 	return &DeviceConfigOverlay{logger: logger, inner: inner, db: database}
 }
 
-// applyOverride replaces d.Config.Name and d.Config.GoogleHomeVisible with
-// cfg's, if cfg is non-nil. d.Config.Description is left untouched either
-// way - only Name and GoogleHomeVisible are ever stored as overrides. d is
+// applyOverride replaces d.Config.Name, d.Config.GoogleHomeVisible,
+// d.Config.PresenceTracked and d.Config.GoogleHomeDoorbell with cfg's, if cfg
+// is non-nil. d.Config.Description is left untouched either way - only those
+// four fields are ever stored as overrides. d is
 // mutated in place: every call site here already holds a Device it owns
 // outright (freshly returned from inner, which itself only ever hands out
 // proto.Clone'd messages - see facade.Facade's doc comment), never a
@@ -86,10 +87,11 @@ func applyOverride(d *device.Device, cfg *db.DeviceConfig) {
 		return
 	}
 	d.Config = &device.Device_Config{
-		Name:              cfg.Name,
-		Description:       d.GetConfig().GetDescription(),
-		GoogleHomeVisible: cfg.GoogleHomeVisible,
-		PresenceTracked:   cfg.PresenceTracked,
+		Name:               cfg.Name,
+		Description:        d.GetConfig().GetDescription(),
+		GoogleHomeVisible:  cfg.GoogleHomeVisible,
+		PresenceTracked:    cfg.PresenceTracked,
+		GoogleHomeDoorbell: cfg.GoogleHomeDoorbell,
 	}
 }
 
@@ -164,7 +166,8 @@ func (o *DeviceConfigOverlay) GetDevice(ctx context.Context, req *api2.GetDevice
 // tradeoff adminui already makes elsewhere (see server.go's teardown doc
 // comment).
 //
-// req.Config carries Name, GoogleHomeVisible and PresenceTracked together, and all are
+// req.Config carries Name, GoogleHomeVisible, PresenceTracked and
+// GoogleHomeDoorbell together, and all are
 // always written - there's no partial-update support (proto3 gives a bool
 // field no way to distinguish "leave as-is" from "set to false"), so every
 // caller is expected to read the device's current full Config first and
@@ -187,10 +190,11 @@ func (o *DeviceConfigOverlay) UpdateDeviceConfig(ctx context.Context, req *api2.
 	}
 
 	cfg, err := o.db.SetDeviceConfig(ctx, db.DeviceConfig{
-		ID:                req.GetId(),
-		Name:              name,
-		GoogleHomeVisible: req.GetConfig().GetGoogleHomeVisible(),
-		PresenceTracked:   req.GetConfig().GetPresenceTracked(),
+		ID:                 req.GetId(),
+		Name:               name,
+		GoogleHomeVisible:  req.GetConfig().GetGoogleHomeVisible(),
+		PresenceTracked:    req.GetConfig().GetPresenceTracked(),
+		GoogleHomeDoorbell: req.GetConfig().GetGoogleHomeDoorbell(),
 	})
 	if err != nil {
 		return nil, status.Error(codes.Internal, "unable to save device config")

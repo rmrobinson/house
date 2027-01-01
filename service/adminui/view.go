@@ -154,6 +154,16 @@ type deviceView struct {
 	// PresenceTracked mirrors Device.Config.presence_tracked - whether this
 	// device's reachability counts toward building occupancy.
 	PresenceTracked bool
+	// HasButtons is true for a Sensor device whose Buttons trait is
+	// populated - the only kind the googlehome-doorbell flag currently
+	// takes effect on (see agent/translate.go). Gates which Google Home
+	// toggle the template shows: a Buttons-capable device shows the
+	// doorbell toggle instead of the plain visibility one, since the two
+	// would otherwise conflict (see handleDeviceGoogleHomeDoorbellToggle's
+	// doc comment).
+	HasButtons bool
+	// GoogleHomeDoorbell mirrors Device.Config.google_home_doorbell.
+	GoogleHomeDoorbell bool
 }
 
 func buildingToView(b *api2.Building) buildingView {
@@ -201,16 +211,18 @@ func deviceToView(d *apiDevice.Device) deviceView {
 		model = d.GetModelId()
 	}
 	return deviceView{
-		ID:                d.GetId(),
-		Name:              houseview.DisplayName(d),
-		Kind:              houseview.Kind(d),
-		Manufacturer:      d.GetManufacturer(),
-		Model:             model,
-		Online:            d.GetAddress().GetIsReachable(),
-		Version:           d.GetVersion(),
-		GoogleHomeVisible: d.GetConfig().GetGoogleHomeVisible(),
-		Connected:         d.GetConnectedDevice() != nil,
-		PresenceTracked:   d.GetConfig().GetPresenceTracked(),
+		ID:                 d.GetId(),
+		Name:               houseview.DisplayName(d),
+		Kind:               houseview.Kind(d),
+		Manufacturer:       d.GetManufacturer(),
+		Model:              model,
+		Online:             d.GetAddress().GetIsReachable(),
+		Version:            d.GetVersion(),
+		GoogleHomeVisible:  d.GetConfig().GetGoogleHomeVisible(),
+		Connected:          d.GetConnectedDevice() != nil,
+		PresenceTracked:    d.GetConfig().GetPresenceTracked(),
+		HasButtons:         d.GetSensor().GetButtons() != nil,
+		GoogleHomeDoorbell: d.GetConfig().GetGoogleHomeDoorbell(),
 	}
 }
 

@@ -35,6 +35,13 @@
 // Detection.state.visible object becomes a proactive HomeGraph
 // notification instead.
 //
+// A Sensor explicitly flagged Config.google_home_doorbell (doorbellToAction)
+// is translated as device type DOORBELL with ObjectDetection instead of
+// sensorToAction's SensorState - see doorbellToAction's doc comment for why
+// (no camera, no dedicated button-press notification shape) and
+// Agent.buttonPressNotification for how a Buttons.state.event_count
+// increase becomes the notification.
+//
 // No good Google Smart Home type exists for UPS/ConnectedDevice/Clock/
 // StandingDesk/Generic/MediaPlayer (MediaPlayer's casting/now-playing
 // model doesn't fit a voice-control trait) - those are permanently out of
@@ -79,7 +86,11 @@ func deviceToAction(d *device.Device) (ad *action.Device, ok bool) {
 	case *device.Device_EvCharger:
 		ad, ok = evChargerToAction(d.GetId(), dd.EvCharger)
 	case *device.Device_Sensor:
-		ad, ok = sensorToAction(d.GetId(), dd.Sensor)
+		if d.GetConfig().GetGoogleHomeDoorbell() {
+			ad, ok = doorbellToAction(d.GetId(), dd.Sensor)
+		} else {
+			ad, ok = sensorToAction(d.GetId(), dd.Sensor)
+		}
 	case *device.Device_Camera:
 		ad, ok = cameraToAction(d.GetId(), dd.Camera)
 	default:
@@ -149,6 +160,15 @@ func stateToAction(d *device.Device) (action.DeviceState, error) {
 		}
 		return evChargerStateToAction(online, dd.EvCharger), nil
 	case *device.Device_Sensor:
+		if d.GetConfig().GetGoogleHomeDoorbell() {
+			if dd.Sensor.GetButtons() == nil {
+				return action.DeviceState{}, unsupported
+			}
+			// ObjectDetection carries no ongoing state of its own (see
+			// doorbellToAction) - this is just the online/reachability
+			// heartbeat, same as cameraToAction's CameraStream case below.
+			return action.NewDeviceState(online), nil
+		}
 		ds, ok := sensorStateToAction(online, dd.Sensor)
 		if !ok {
 			return action.DeviceState{}, unsupported
@@ -789,6 +809,30 @@ func sensorToAction(id string, s *device.Sensor) (*action.Device, bool) {
 	ad := action.NewDevice(id, "action.devices.types.SENSOR")
 	ad.Traits["action.devices.traits.SensorState"] = true
 	ad.Attributes["sensorStatesSupported"] = supported
+
+	return ad, true
+}
+
+// doorbellToAction builds the action.Device profile for a Sensor explicitly flagged as the
+// house's doorbell button (Device.Config.google_home_doorbell - see its doc comment), in place
+// of sensorToAction's plain SensorState mapping - a device can't be both at once. ok is false if
+// the device has no Buttons trait at all: the flag alone isn't enough, since there's nothing to
+// report a press from otherwise.
+//
+// Google's DOORBELL type is documented with CameraStream+ObjectDetection together, but the
+// CameraStream trait is only "recommended, if applicable" - this button has no camera, so it's
+// typed DOORBELL with ObjectDetection alone. There's no dedicated button-press notification
+// shape documented (https://developers.home.google.com/cloud-to-cloud/traits/objectdetection);
+// see Agent.buttonPressNotification for how a press is faked as an "unclassified" detection
+// instead. Whether the documented "doorbell ring chime" announcement actually fires without a
+// camera present is untested - Google's own docs don't address a camera-less doorbell at all.
+func doorbellToAction(id string, s *device.Sensor) (*action.Device, bool) {
+	if s.GetButtons() == nil {
+		return nil, false
+	}
+
+	ad := action.NewDevice(id, "action.devices.types.DOORBELL")
+	ad.Traits["action.devices.traits.ObjectDetection"] = true
 
 	return ad, true
 }
