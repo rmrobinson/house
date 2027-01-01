@@ -57,6 +57,19 @@ message Device {
     // on a ConnectedDevice. Opt-in: the zero value (false) means the device
     // is not tracked.
     bool presence_tracked = 4;
+    // Whether this device is a press-only doorbell button that should be
+    // exposed to Google Home as device type DOORBELL (with the
+    // ObjectDetection trait, faking every press as an "unclassified"
+    // detection - Google documents no dedicated button-press notification
+    // shape) rather than as a plain SensorState sensor. Only meaningful on a
+    // Sensor whose Buttons trait is populated; ignored otherwise. Opt-in,
+    // same as google_home_visible: the zero value (false) means this
+    // device's Buttons trait is simply not translated to Google at all.
+    // Setting this true also satisfies the google_home_visible gate on its
+    // own - a device explicitly marked as the house's doorbell is
+    // necessarily meant to be visible in Google Home, so there's no separate
+    // toggle to remember to flip too.
+    bool google_home_doorbell = 5;
   }
 
   // Unique ID of this device. Immutable.

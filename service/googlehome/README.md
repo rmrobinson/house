@@ -99,6 +99,24 @@ it has object detection configured) also gets Google's `ObjectDetection`
 trait - see "Proactive notifications" below, since that trait never
 reports ordinary state.
 
+### Doorbell button
+
+A `Sensor` with a populated `Buttons` trait is translated as a plain
+`SensorState` sensor like any other (if it has other measurements) unless
+its `Config.google_home_doorbell` flag is set (adminui's `/devices` page
+shows a "Mark as Google Home doorbell" toggle in place of the usual
+visibility one for any device with a `Buttons` trait), in which case
+`doorbellToAction` types it `DOORBELL` with `ObjectDetection` instead -
+see "Proactive notifications" below for `buttonPressNotification`, the
+only way a press ever reaches Google. Google's own `DOORBELL` guide
+pairs this with `CameraStream`, but that trait is only "recommended, if
+applicable" - this button has no camera, and Google documents no
+dedicated button-press notification shape, so every press is faked as an
+`ObjectDetection` notification with `"unclassified": 1`. Whether this
+actually triggers the documented "announced... after a doorbell ring
+chime" behaviour without a camera present is untested against a real
+Google Home app - the docs don't address a camera-less doorbell at all.
+
 ## Proactive notifications
 
 Some Google traits (`ObjectDetection`, and the one direction of
@@ -112,7 +130,7 @@ along in the same `relay.ReportStateRequest` (a second `notifications`
 field alongside `payload`) that `googlehomed`'s `relay/api.go` already
 forwards to HomeGraph - no new RPC.
 
-Two sources today, both in `agent.go`:
+Three sources today, all in `agent.go`:
 
 - **`detectionNotification`**: a `Camera`'s `Detection.state.visible` is a
   snapshot, not a delta, so this diffs it against the `event_id`s this
@@ -125,11 +143,21 @@ Two sources today, both in `agent.go`:
   the steady-state side (SYNC/ReportState) still reports the current
   leak/no-leak value on every update regardless, via `sensorMeasurements`
   above.
+- **`buttonPressNotification`**: fires on a `google_home_doorbell`-flagged
+  `Sensor`'s `Buttons.state.event_count` increasing (`Agent.
+  knownButtonEventCount`). The baseline is seeded from the first update
+  this agent ever sees for the device rather than assumed to start at
+  zero, and a count that drops below the stored baseline is treated as a
+  silent resync rather than a press - `event_count` resets to zero
+  whenever the owning bridge (not this agent) restarts, and there's no way
+  to tell that apart from a real press using the count alone. See its doc
+  comment for the reasoning.
 
-There is deliberately no device type dedicated to "the doorbell": any
-detection-capable `Camera` gets `ObjectDetection` and reports under its own
-name, so a person detected at any camera (not just one at a front door)
-surfaces the same way.
+There is deliberately no device type dedicated to "the doorbell" for a
+*camera*: any detection-capable `Camera` gets `ObjectDetection` and reports
+under its own name, so a person detected at any camera (not just one at a
+front door) surfaces the same way. A press-only doorbell *button* (no
+camera) is the one exception - see "Doorbell button" above.
 
 ## Including a device
 
@@ -139,7 +167,9 @@ can translate still stays out of SYNC until an admin explicitly shows it -
 adminui's `/devices` page has a "Show in Google Home" toggle per device,
 persisted the same way a device rename is (see `house.DeviceConfigOverlay`
 in `service/house/deviceconfig.go`). `Agent.processSyncRequest` excludes
-any device without that flag set from the SYNC response, same as one
+any device without that flag (or `google_home_doorbell` - see "Doorbell
+button" above, which satisfies this gate on its own) set from the SYNC
+response, same as one
 `deviceToAction` can't map at all - this only takes effect when
 `googlehome-agentd`'s `bridge_addr` points at `housed` (which embeds the
 overlay); pointed directly at a standalone `bridgefacaded`, the toggle has

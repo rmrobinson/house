@@ -642,3 +642,42 @@ func TestDeviceToAction_SensorNoMeasurementsAtAll(t *testing.T) {
 	_, ok := deviceToAction(d)
 	assert.False(t, ok)
 }
+
+func TestDeviceToAction_DoorbellButton(t *testing.T) {
+	d := &device.Device{
+		Id:      "doorbell1",
+		Config:  &device.Device_Config{GoogleHomeDoorbell: true},
+		Details: &device.Device_Sensor{Sensor: &device.Sensor{Buttons: &trait.Buttons{}}},
+	}
+
+	ad, ok := deviceToAction(d)
+	require.True(t, ok)
+	assert.Equal(t, "action.devices.types.DOORBELL", ad.Type)
+	assert.True(t, ad.Traits["action.devices.traits.ObjectDetection"])
+	// A doorbell button has no SensorState measurements of its own - it must not also get the
+	// plain sensorToAction mapping.
+	assert.False(t, ad.Traits["action.devices.traits.SensorState"])
+
+	ds, err := stateToAction(d)
+	require.NoError(t, err)
+	assert.True(t, ds.Online)
+}
+
+// TestDeviceToAction_DoorbellFlagWithoutButtonsTraitIsUnsupported guards the flag-alone-isn't-
+// enough case: a Sensor flagged google_home_doorbell but with no Buttons trait populated (e.g. a
+// misconfigured toggle on the wrong device) has nothing to report a press from, and must not
+// fall back to sensorToAction's plain SensorState mapping either.
+func TestDeviceToAction_DoorbellFlagWithoutButtonsTraitIsUnsupported(t *testing.T) {
+	co2 := int32(800)
+	d := &device.Device{
+		Id:      "sensor1",
+		Config:  &device.Device_Config{GoogleHomeDoorbell: true},
+		Details: &device.Device_Sensor{Sensor: &device.Sensor{AirQuality: &trait.AirQuality{State: &trait.AirQuality_State{Co2Ppm: &co2}}}},
+	}
+
+	_, ok := deviceToAction(d)
+	assert.False(t, ok)
+
+	_, err := stateToAction(d)
+	assert.Error(t, err)
+}

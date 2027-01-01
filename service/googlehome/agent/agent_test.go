@@ -119,9 +119,10 @@ func cameraWithDetection(id string, visible ...*apiTrait.Detection_Object) *apiD
 
 func newNotifyAgent() *Agent {
 	return &Agent{
-		logger:         zap.NewNop(),
-		knownDetection: map[string]map[string]struct{}{},
-		knownWaterLeak: map[string]bool{},
+		logger:                zap.NewNop(),
+		knownDetection:        map[string]map[string]struct{}{},
+		knownWaterLeak:        map[string]bool{},
+		knownButtonEventCount: map[string]int64{},
 	}
 }
 
@@ -226,5 +227,96 @@ func TestWaterLeakNotification_NoWaterSensor(t *testing.T) {
 	d := &apiDevice.Device{Id: "sensor1", Details: &apiDevice.Device_Sensor{Sensor: &apiDevice.Sensor{}}}
 
 	_, _, ok := a.waterLeakNotification(d)
+	assert.False(t, ok)
+}
+
+// doorbellButton builds a Sensor device flagged Config.google_home_doorbell, with a Buttons
+// trait reporting eventCount (and, if eventCount > 0, a LastActionTime so
+// buttonPressNotification has a real timestamp to report).
+func doorbellButton(id string, eventCount int64) *apiDevice.Device {
+	state := &apiTrait.Buttons_State{EventCount: eventCount}
+	if eventCount > 0 {
+		state.LastActionTime = timestamppb.New(time.Unix(1700000000, 0))
+	}
+	return &apiDevice.Device{
+		Id:     id,
+		Config: &apiDevice.Device_Config{GoogleHomeDoorbell: true},
+		Details: &apiDevice.Device_Sensor{Sensor: &apiDevice.Sensor{
+			Buttons: &apiTrait.Buttons{State: state},
+		}},
+	}
+}
+
+func TestButtonPressNotification_FirstSightSeedsBaselineWithoutFiring(t *testing.T) {
+	a := newNotifyAgent()
+	// Already at event_count 3 the first time this agent ever sees it (e.g. presses that
+	// happened before this agent started) - must not replay as a notification now.
+	d := doorbellButton("doorbell1", 3)
+
+	_, _, ok := a.buttonPressNotification(d)
+	assert.False(t, ok)
+	assert.Equal(t, int64(3), a.knownButtonEventCount["doorbell1"])
+}
+
+func TestButtonPressNotification_IncrementFires(t *testing.T) {
+	a := newNotifyAgent()
+	a.knownButtonEventCount["doorbell1"] = 3
+	d := doorbellButton("doorbell1", 4)
+
+	notification, eventID, ok := a.buttonPressNotification(d)
+	require.True(t, ok)
+	assert.Equal(t, "doorbell1-4", eventID)
+	objDetection := notification["ObjectDetection"].(map[string]interface{})
+	assert.Equal(t, 0, objDetection["priority"])
+	assert.Equal(t, map[string]interface{}{"unclassified": 1}, objDetection["objects"])
+	assert.Equal(t, time.Unix(1700000000, 0).UnixMilli(), objDetection["detectionTimestamp"])
+}
+
+func TestButtonPressNotification_SameCountNotRenotified(t *testing.T) {
+	a := newNotifyAgent()
+	a.knownButtonEventCount["doorbell1"] = 3
+	d := doorbellButton("doorbell1", 4)
+
+	_, _, ok := a.buttonPressNotification(d)
+	require.True(t, ok)
+
+	// Same count on the next update (no new press) - must not fire again.
+	_, _, ok = a.buttonPressNotification(d)
+	assert.False(t, ok)
+}
+
+// TestButtonPressNotification_BridgeRestartResetDoesNotFire guards the deliberate choice not to
+// treat a dropped count as a press: event_count resets to zero whenever the owning bridge
+// restarts, and there's no way to tell that apart from a real press using the count alone - see
+// buttonPressNotification's doc comment.
+func TestButtonPressNotification_BridgeRestartResetDoesNotFire(t *testing.T) {
+	a := newNotifyAgent()
+	a.knownButtonEventCount["doorbell1"] = 5
+	d := doorbellButton("doorbell1", 0)
+
+	_, _, ok := a.buttonPressNotification(d)
+	assert.False(t, ok)
+	assert.Equal(t, int64(0), a.knownButtonEventCount["doorbell1"])
+}
+
+func TestButtonPressNotification_NotFlaggedDoorbellNeverFires(t *testing.T) {
+	a := newNotifyAgent()
+	a.knownButtonEventCount["switch1"] = 3
+	d := doorbellButton("switch1", 4)
+	d.Config.GoogleHomeDoorbell = false
+
+	_, _, ok := a.buttonPressNotification(d)
+	assert.False(t, ok)
+}
+
+func TestButtonPressNotification_NoButtonsTrait(t *testing.T) {
+	a := newNotifyAgent()
+	d := &apiDevice.Device{
+		Id:      "sensor1",
+		Config:  &apiDevice.Device_Config{GoogleHomeDoorbell: true},
+		Details: &apiDevice.Device_Sensor{Sensor: &apiDevice.Sensor{}},
+	}
+
+	_, _, ok := a.buttonPressNotification(d)
 	assert.False(t, ok)
 }

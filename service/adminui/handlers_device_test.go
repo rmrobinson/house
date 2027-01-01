@@ -120,6 +120,32 @@ func TestDeviceRenameFormTarget(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `hx-post="/rooms/r1/devices/d1/rename"`)
 }
 
+func TestDevicesPageDoorbellToggleReplacesGoogleHomeToggleForButtonsDevices(t *testing.T) {
+	s := &Server{logger: zaptest.NewLogger(t)}
+
+	rec := httptest.NewRecorder()
+	s.renderPage(rec, "devices", devicesPageData{
+		Devices: []deviceView{
+			{ID: "lamp", Name: "Lamp", Version: "v1", GoogleHomeVisible: false},
+			{ID: "button1", Name: "Porch Button", Version: "v2", HasButtons: true, GoogleHomeDoorbell: false},
+			{ID: "button2", Name: "Other Button", Version: "v3", HasButtons: true, GoogleHomeDoorbell: true},
+		},
+	})
+	body := rec.Body.String()
+
+	// A plain device still gets the generic visibility toggle, not the doorbell one.
+	assert.Contains(t, body, `hx-post="/devices/lamp/google-home"`)
+	assert.NotContains(t, body, `hx-post="/devices/lamp/doorbell"`)
+
+	// A Buttons-capable device gets the doorbell toggle instead of the generic one.
+	assert.Contains(t, body, `hx-post="/devices/button1/doorbell"`)
+	assert.NotContains(t, body, `hx-post="/devices/button1/google-home"`)
+	assert.Contains(t, body, "Mark as Google Home doorbell")
+
+	assert.Contains(t, body, `hx-post="/devices/button2/doorbell"`)
+	assert.Contains(t, body, "Unmark as Google Home doorbell")
+}
+
 func TestDevicesPagePresenceToggleOnlyOnConnectedDevices(t *testing.T) {
 	s := &Server{logger: zaptest.NewLogger(t)}
 

@@ -247,7 +247,12 @@ func (s *Server) handleDeviceRename(w http.ResponseWriter, r *http.Request) {
 	_, err = s.bridge.UpdateDeviceConfig(ctx, &api2.UpdateDeviceConfigRequest{
 		Id:      deviceID,
 		Version: r.FormValue("version"),
-		Config:  &apiDevice.Device_Config{Name: name, GoogleHomeVisible: d.GetConfig().GetGoogleHomeVisible(), PresenceTracked: d.GetConfig().GetPresenceTracked()},
+		Config: &apiDevice.Device_Config{
+			Name:               name,
+			GoogleHomeVisible:  d.GetConfig().GetGoogleHomeVisible(),
+			PresenceTracked:    d.GetConfig().GetPresenceTracked(),
+			GoogleHomeDoorbell: d.GetConfig().GetGoogleHomeDoorbell(),
+		},
 	})
 	if err != nil {
 		data, loadErr := s.loadDevicesPageData(r)
@@ -293,9 +298,10 @@ func (s *Server) handleDeviceGoogleHomeToggle(w http.ResponseWriter, r *http.Req
 		Id:      deviceID,
 		Version: r.FormValue("version"),
 		Config: &apiDevice.Device_Config{
-			Name:              houseview.DisplayName(d),
-			GoogleHomeVisible: visible,
-			PresenceTracked:   d.GetConfig().GetPresenceTracked(),
+			Name:               houseview.DisplayName(d),
+			GoogleHomeVisible:  visible,
+			PresenceTracked:    d.GetConfig().GetPresenceTracked(),
+			GoogleHomeDoorbell: d.GetConfig().GetGoogleHomeDoorbell(),
 		},
 	})
 	if err != nil {
@@ -344,9 +350,10 @@ func (s *Server) handlePresenceToggle(w http.ResponseWriter, r *http.Request) {
 		Id:      deviceID,
 		Version: r.FormValue("version"),
 		Config: &apiDevice.Device_Config{
-			Name:              houseview.DisplayName(d),
-			GoogleHomeVisible: d.GetConfig().GetGoogleHomeVisible(),
-			PresenceTracked:   tracked,
+			Name:               houseview.DisplayName(d),
+			GoogleHomeVisible:  d.GetConfig().GetGoogleHomeVisible(),
+			PresenceTracked:    tracked,
+			GoogleHomeDoorbell: d.GetConfig().GetGoogleHomeDoorbell(),
 		},
 	})
 
@@ -364,6 +371,63 @@ func (s *Server) handlePresenceToggle(w http.ResponseWriter, r *http.Request) {
 		msg = fmt.Sprintf("Tracking %s for presence", houseview.DisplayName(d))
 	}
 	s.respond(w, "devices", data, msg, false)
+}
+
+// handleDeviceGoogleHomeDoorbellToggle flips a device's doorbell flag - see
+// Device.Config.google_home_doorbell's doc comment. Only shown in the UI for
+// a device with a Buttons trait (see deviceView.HasButtons), but nothing
+// here re-checks that server-side: an admin-only toggle on a device it
+// doesn't apply to is inert, not unsafe. Re-reads the device fresh and
+// resubmits its full Config, like handlePresenceToggle - Name,
+// GoogleHomeVisible and PresenceTracked all carry through unchanged here;
+// this flag alone is enough to satisfy the Google Home visibility gate (see
+// agent.processSyncRequest), so GoogleHomeVisible is deliberately left as
+// whatever it already was rather than forced either way.
+func (s *Server) handleDeviceGoogleHomeDoorbellToggle(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("id")
+	if err := r.ParseForm(); err != nil {
+		s.httpError(w, r, err)
+		return
+	}
+	ctx := r.Context()
+
+	d, err := s.bridge.GetDevice(ctx, &api2.GetDeviceRequest{Id: deviceID})
+	if err != nil {
+		s.httpError(w, r, err)
+		return
+	}
+	doorbell := !d.GetConfig().GetGoogleHomeDoorbell()
+
+	_, err = s.bridge.UpdateDeviceConfig(ctx, &api2.UpdateDeviceConfigRequest{
+		Id:      deviceID,
+		Version: r.FormValue("version"),
+		Config: &apiDevice.Device_Config{
+			Name:               houseview.DisplayName(d),
+			GoogleHomeVisible:  d.GetConfig().GetGoogleHomeVisible(),
+			PresenceTracked:    d.GetConfig().GetPresenceTracked(),
+			GoogleHomeDoorbell: doorbell,
+		},
+	})
+	if err != nil {
+		data, loadErr := s.loadDevicesPageData(r)
+		if loadErr != nil {
+			s.httpError(w, r, loadErr)
+			return
+		}
+		s.respond(w, "devices", data, houseview.Message(err), true)
+		return
+	}
+
+	data, loadErr := s.loadDevicesPageData(r)
+	if loadErr != nil {
+		s.httpError(w, r, loadErr)
+		return
+	}
+	flash := fmt.Sprintf("%s: marked as the Google Home doorbell", houseview.DisplayName(d))
+	if !doorbell {
+		flash = fmt.Sprintf("%s: no longer the Google Home doorbell", houseview.DisplayName(d))
+	}
+	s.respond(w, "devices", data, flash, false)
 }
 
 type roomPickerData struct {

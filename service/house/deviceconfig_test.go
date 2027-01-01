@@ -273,6 +273,25 @@ func TestDeviceConfigOverlay_UpdateDeviceConfig_PreservesVisibleAcrossRename(t *
 	assert.True(t, updated.GetConfig().GetGoogleHomeVisible())
 }
 
+func TestDeviceConfigOverlay_UpdateDeviceConfig_GoogleHomeDoorbell_RoundTrips(t *testing.T) {
+	inner := &fakeBridgeServer{devices: map[string]*apiDevice.Device{
+		"d1": deviceWithName("d1", "Bridge-Reported Name", "v1"),
+	}}
+	overlay := newTestOverlay(t, inner)
+	ctx := context.Background()
+
+	updated, err := overlay.UpdateDeviceConfig(ctx, &api2.UpdateDeviceConfigRequest{
+		Id:     "d1",
+		Config: &apiDevice.Device_Config{Name: "Bridge-Reported Name", GoogleHomeDoorbell: true},
+	})
+	require.NoError(t, err)
+	assert.True(t, updated.GetConfig().GetGoogleHomeDoorbell())
+
+	d, err := overlay.GetDevice(ctx, &api2.GetDeviceRequest{Id: "d1"})
+	require.NoError(t, err)
+	assert.True(t, d.GetConfig().GetGoogleHomeDoorbell())
+}
+
 func TestDeviceConfigOverlay_ListDevices_AppliesBulkOverride(t *testing.T) {
 	inner := &fakeBridgeServer{devices: map[string]*apiDevice.Device{
 		"d1": deviceWithName("d1", "Bridge Name 1", "v1"),
