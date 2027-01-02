@@ -1,4 +1,5 @@
 {{define "content"}}
+{{template "tabbar" tabs .ID "home" .Trends}}
 <h1>{{.Name}}</h1>
 {{/* Live updates arrive as hx-swap-oob fragments (overview.go's
 handleOverviewEvents): the #overview, #overview-rest and #overview-more bodies (PINNED and TRENDS are not pushed), the exterior-activity flag
@@ -13,7 +14,6 @@ pushed regions: #overview-more swaps its contents, but not the <details>. */}}
 <details class="more"><summary>Climate &amp; status</summary>
 <div id="overview-more">{{template "overview_more" .Overview}}</div>
 </details>
-{{template "tabbar" tabs .ID "home" .Trends}}
 <div id="popup-slot"></div>
 <script>
 // Motion popup. The server drops a new #popup-slot (which fetches the cameras)

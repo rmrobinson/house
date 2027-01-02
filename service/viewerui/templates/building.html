@@ -1,4 +1,5 @@
 {{define "content"}}
+{{template "tabbar" tabs .ID "rooms" .Trends}}
 <h1>{{.Name}}</h1>
 {{/* The SSE extension only listens on elements with sse-swap; each message is
 a set of hx-swap-oob fragments (sse.go), so the element itself swaps nothing. */}}
@@ -13,5 +14,4 @@ a set of hx-swap-oob fragments (sse.go), so the element itself swaps nothing. */
   <div class="box-title">EVENTS</div>
   <div id="event-log" class="log"></div>
 </div>
-{{template "tabbar" tabs .ID "rooms" .Trends}}
 {{end}}

@@ -384,3 +384,32 @@ func TestTabBarMarksTheCurrentPage(t *testing.T) {
 		assert.Contains(t, body, `aria-label="Primary"`, path)
 	}
 }
+
+func TestTabBarOmitsTrendsWithoutMetricsAndRoomsStaysCurrentForARoom(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	for _, path := range []string{"/buildings/b1", "/buildings/b1/overview", "/buildings/b1?room=r1"} {
+		body := get(s, path).Body.String()
+		assert.NotContains(t, body, "/trends", path)
+		assert.Contains(t, body, ">Rooms</a>", path)
+	}
+	assert.Contains(t, get(s, "/buildings/b1?room=r1").Body.String(), `<a href="/buildings/b1" aria-current="page">`)
+	assert.NotContains(t, get(s, "/").Body.String(), `class="tabs"`, "the building picker has no tab bar")
+}
+
+func TestTrendsPageRangeButtonsTargetTheBox(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	withMetrics(t, s, time.Now())
+	frag := get(s, "/buildings/b1/overview/trends", "HX-Request", "true").Body.String()
+	assert.Contains(t, frag, `hx-target="#trends"`)
+	assert.Contains(t, get(s, "/buildings/b1/trends").Body.String(), `id="trends"`, "the element the buttons swap into")
+}
+
+func TestStatusBadgeIsHiddenUntilAStreamIsPresent(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	withMetrics(t, s, time.Now())
+	// The badge is in every page but hidden; the script reveals it only where an sse-connect element exists.
+	page := get(s, "/buildings/b1/trends").Body.String()
+	assert.Contains(t, page, `<div id="status" role="status" hidden>`)
+	assert.NotContains(t, page, `sse-connect="`)
+	assert.Contains(t, get(s, "/buildings/b1/overview").Body.String(), `sse-connect="`)
+}

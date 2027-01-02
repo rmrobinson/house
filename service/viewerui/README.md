@@ -40,7 +40,7 @@ as `adminui.tls.*`.
 
 ## Navigation
 
-Every page (except the building picker) carries a tab bar: Home (the overview),
+Every full page (not the building picker, and not the htmx fragments such as the camera view or popup) carries a tab bar: Home (the overview),
 Rooms (floors and rooms) and, when `metrics_addr` is set, Trends. It is a bar
 along the bottom of a phone and a left rail from 700px up. The tab bar is the only
 way between Home and Rooms: the old "Floors & rooms" / "Overview" header links are gone.
@@ -150,7 +150,7 @@ Unset, the row isn't rendered and `/devices/{id}/sparklines` is a 404.
   `metrics_addr`, which on h031 means mapping `metricsd.h031.house.internal` to
   loopback via `extra_hosts`, as for housed.
 
-### Overview trends
+### Trends
 
 With `metrics_addr` set, the Trends tab (`/buildings/{id}/trends`) shows a TRENDS box: interior temperature and humidity (mean), CO2 / VOC / radon (worst
 sensor), house power, and one power chart per EV charger, with the same 24h / 7d /
