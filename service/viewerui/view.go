@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"fmt"
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -77,6 +79,16 @@ type deviceView struct {
 	// Presets are a StandingDesk's preset buttons (its Mode trait's
 	// available_modes), one control each; CurrentPreset is the one last
 	// activated, if the bridge reports it.
+	// CanColour is true when the device takes a colour (hue/saturation or
+	// RGB): ColourHex is the picker's current value. CanColourTemp is true
+	// when it also (or only) takes a white colour temperature, in kelvin.
+	CanColour     bool
+	ColourHex     string
+	CanColourTemp bool
+	ColourTempK   int
+	ColourTempMin int
+	ColourTempMax int
+
 	Presets       []presetView
 	CurrentPreset string
 	// Readings are this device's own measurements (temperature, humidity,
@@ -241,6 +253,26 @@ func deviceToView(d *apiDevice.Device) deviceView {
 	if b := houseview.Brightness(d); b != nil && b.GetAttributes().GetCanControl() {
 		dv.CanDim = true
 		dv.Level = int(max(0, min(100, b.GetState().GetLevel())))
+	}
+	if c := lightColour(d); c.GetAttributes().GetCanControl() {
+		dv.ColourHex = "#ffffff"
+		switch c.GetAttributes().GetMode() {
+		case apiTrait.Colour_Attributes_MODE_RGB:
+			dv.CanColour = true
+			if rgb := c.GetState().GetRgb(); rgb != nil {
+				dv.ColourHex = fmt.Sprintf("#%02x%02x%02x", clamp8(rgb.GetRed()), clamp8(rgb.GetGreen()), clamp8(rgb.GetBlue()))
+			}
+		case apiTrait.Colour_Attributes_MODE_HSB:
+			dv.CanColour = true
+			if hsb := c.GetState().GetHsb(); hsb != nil {
+				dv.ColourHex = hsbHex(float64(hsb.GetHue()), float64(hsb.GetSaturation())/100)
+			}
+		}
+		if r := c.GetAttributes().GetColourTemperatureRange(); r != nil && r.GetMaxK() > r.GetMinK() && r.GetMinK() > 0 {
+			dv.CanColourTemp = true
+			dv.ColourTempMin, dv.ColourTempMax = int(r.GetMinK()), int(r.GetMaxK())
+			dv.ColourTempK = int(max(r.GetMinK(), min(r.GetMaxK(), c.GetState().GetColourTemperatureK())))
+		}
 	}
 	if m := houseview.Media(d); m != nil {
 		dv.NowPlaying = houseview.MediaSummary(m, houseview.App(d).GetState().GetApplicationName())
@@ -446,9 +478,9 @@ func (d deviceView) TileState() string {
 	case d.CanControlMedia || d.NowPlaying != "":
 		switch {
 		case d.IsPlaying && d.NowPlaying != "":
-			return "▶ " + d.NowPlaying
+			return "Playing · " + d.NowPlaying
 		case d.IsPlaying:
-			return "▶ Playing"
+			return "Playing"
 		}
 		return "Paused"
 	case d.CanDim:
@@ -460,4 +492,83 @@ func (d deviceView) TileState() string {
 		}
 	}
 	return "Tap for controls"
+}
+
+// lightColour is the device's colour trait: on a light, or on a generic
+// device that carries one. Nil when there is none.
+func lightColour(d *apiDevice.Device) *apiTrait.Colour {
+	switch {
+	case d.GetLight() != nil:
+		return d.GetLight().GetColour()
+	case d.GetGeneric() != nil:
+		return d.GetGeneric().GetColour()
+	}
+	return nil
+}
+
+func clamp8(v int32) int32 { return max(0, min(255, v)) }
+
+// hsbHex is the "#rrggbb" of a hue (degrees) and saturation (0-1) at full
+// value - the colour the picker shows for a light's hue/saturation state.
+func hsbHex(hue, sat float64) string {
+	hue = math.Mod(math.Mod(hue, 360)+360, 360)
+	sat = math.Max(0, math.Min(1, sat))
+	c := sat
+	x := c * (1 - math.Abs(math.Mod(hue/60, 2)-1))
+	m := 1 - c
+	var r, g, b float64
+	switch {
+	case hue < 60:
+		r, g, b = c, x, 0
+	case hue < 120:
+		r, g, b = x, c, 0
+	case hue < 180:
+		r, g, b = 0, c, x
+	case hue < 240:
+		r, g, b = 0, x, c
+	case hue < 300:
+		r, g, b = x, 0, c
+	default:
+		r, g, b = c, 0, x
+	}
+	to8 := func(v float64) int { return int(math.Round((v + m) * 255)) }
+	return fmt.Sprintf("#%02x%02x%02x", to8(r), to8(g), to8(b))
+}
+
+// parseHexColour reads "#rrggbb".
+func parseHexColour(s string) (r, g, b int, ok bool) {
+	if len(s) != 7 || s[0] != '#' {
+		return 0, 0, 0, false
+	}
+	v, err := strconv.ParseUint(s[1:], 16, 32)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return int(v >> 16 & 0xff), int(v >> 8 & 0xff), int(v & 0xff), true
+}
+
+// rgbToHSB is hue (0-360), saturation and value (0-100) of an RGB colour.
+func rgbToHSB(r, g, b int) (hue, sat, val int) {
+	rf, gf, bf := float64(r)/255, float64(g)/255, float64(b)/255
+	mx, mn := math.Max(rf, math.Max(gf, bf)), math.Min(rf, math.Min(gf, bf))
+	d := mx - mn
+	var h float64
+	switch {
+	case d == 0:
+		h = 0
+	case mx == rf:
+		h = math.Mod((gf-bf)/d, 6)
+	case mx == gf:
+		h = (bf-rf)/d + 2
+	default:
+		h = (rf-gf)/d + 4
+	}
+	h *= 60
+	if h < 0 {
+		h += 360
+	}
+	if mx > 0 {
+		sat = int(math.Round(d / mx * 100))
+	}
+	return int(math.Round(h)) % 360, sat, int(math.Round(mx * 100))
 }

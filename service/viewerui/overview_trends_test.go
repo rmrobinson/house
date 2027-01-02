@@ -246,18 +246,21 @@ func TestSparkSetShowsOneChartWithTheFirstSelected(t *testing.T) {
 	assert.Contains(t, html, "no history yet")
 }
 
-func TestTrendsAndDeviceSparksUseTheTabbedSet(t *testing.T) {
+func TestTrendsShowEveryChartAtOnceAndDeviceSparksStayTabbed(t *testing.T) {
 	now := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 	s, _ := trendServer(t, now)
 	body := get(s, "/buildings/b1/overview/trends").Body.String()
-	assert.Contains(t, body, `class="spark-tab on"`)
-	assert.Equal(t, 1, strings.Count(body, `class="spark-panel on"`))
+	assert.Contains(t, body, `class="trend-list"`)
+	assert.GreaterOrEqual(t, strings.Count(body, `<div class="trend">`), 2, "a card per metric, not one chart behind tabs")
+	assert.NotContains(t, body, `class="spark-tab`)
+	assert.NotContains(t, body, `role="tabpanel"`)
+	assert.Equal(t, 1, strings.Count(body, `class="spark-range"`), "one range selector drives every chart")
 
 	s2, _, bridge := startTestServer(t)
 	bridge.devices = map[string]*apiDevice.Device{"fan1": fanWithTemp()}
 	withMetrics(t, s2, now).points = series(now, 1, 2)
 	body = get(s2, "/devices/fan1/sparklines").Body.String()
-	assert.Contains(t, body, `class="spark-tab on"`)
+	assert.Contains(t, body, `class="spark-tab on"`, "a device's own readings keep the compact tabs")
 }
 
 // A SUM over more devices than one request may carry is split into chunks whose
