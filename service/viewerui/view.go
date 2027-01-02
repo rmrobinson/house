@@ -318,7 +318,7 @@ func roomToDetail(r *api2.Room, sparks bool) roomDetailView {
 			dv.SparksHref = sparkHref(dv.ID)
 		}
 		if dv.IsCamera {
-			dv.ViewHref = "/rooms/" + rv.ID + "/camera/" + dv.ID
+			dv.ViewHref = "/rooms/" + url.PathEscape(rv.ID) + "/camera/" + url.PathEscape(dv.ID)
 			rv.Cameras = append(rv.Cameras, dv)
 		}
 		rv.Devices = append(rv.Devices, dv)
@@ -382,6 +382,9 @@ func (d deviceView) SheetHref() string { return "/devices/" + url.PathEscape(d.I
 
 // CommandHref is the URL a tile's buttons post commands to.
 func (d deviceView) CommandHref() string { return "/devices/" + url.PathEscape(d.ID) + "/commands" }
+
+// PinHref is the URL that pins or unpins the device.
+func (d deviceView) PinHref() string { return "/devices/" + url.PathEscape(d.ID) + "/pin" }
 
 // MoveHref is the URL that moves the device within the PINNED box.
 func (d deviceView) MoveHref(buildingID string) string {

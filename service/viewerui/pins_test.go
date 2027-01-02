@@ -490,6 +490,7 @@ func TestTileAndSheetEscapeAHostileDeviceID(t *testing.T) {
 	assert.Contains(t, html, `data-sheet="/devices/x%27%29`, "the handler reads a data attribute, not the id")
 	assert.NotContains(t, html, `hx-on::after-request="htmx.ajax('GET','/`, "no id is spliced into script")
 	assert.NotContains(t, html, `"x');`)
+	assert.NotContains(t, html, `/devices/x&#39;`, "no raw id in any url, the shared row included")
 	assert.NotContains(t, html, "htmx.ajax('GET','/devices")
 }
 
