@@ -43,6 +43,7 @@ func domID(id string) string {
 var pages = map[string]*template.Template{
 	"buildings": mustParsePage("templates/buildings.html"),
 	"trends":    mustParsePage("templates/trends.html"),
+	"cameras":   mustParsePage("templates/cameras.html"),
 	"overview":  mustParsePage("templates/overview.html", "templates/partials/overview.html", "templates/partials/device_row.html"),
 	"building": mustParsePage("templates/building.html",
 		"templates/partials/floor_panel.html", "templates/partials/room_detail.html", "templates/partials/device_row.html"),

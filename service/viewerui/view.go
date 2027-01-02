@@ -361,13 +361,14 @@ type tabView struct {
 }
 
 // tabBar is the primary navigation for a building: Home (the overview),
-// Rooms (floors and rooms) and, when a metrics server is configured, Trends.
-// active is "home", "rooms" or "trends".
+// Rooms (floors and rooms), Cameras and, when a metrics server is configured,
+// Trends. active is "home", "rooms", "cameras" or "trends".
 func tabBar(buildingID, active string, trends bool) []tabView {
 	base := "/buildings/" + buildingID
 	tabs := []tabView{
 		{Label: "Home", Href: base + "/overview", Icon: "home", Active: active == "home"},
 		{Label: "Rooms", Href: base, Icon: "rooms", Active: active == "rooms"},
+		{Label: "Cameras", Href: base + "/cameras", Icon: "cameras", Active: active == "cameras"},
 	}
 	if trends {
 		tabs = append(tabs, tabView{Label: "Trends", Href: base + "/trends", Icon: "trends", Active: active == "trends"})

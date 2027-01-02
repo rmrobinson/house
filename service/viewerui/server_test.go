@@ -184,6 +184,18 @@ type fakeBridge struct {
 	devices map[string]*apiDevice.Device
 	// listed is what ListDevices returns (the overview's all-devices list).
 	listed []*apiDevice.Device
+	// stillResp/stillErr are what GetStillImage returns; gotStill is the last request.
+	stillResp *api2.GetStillImageResponse
+	stillErr  error
+	gotStill  *api2.GetStillImageRequest
+}
+
+func (f *fakeBridge) GetStillImage(_ context.Context, r *api2.GetStillImageRequest) (*api2.GetStillImageResponse, error) {
+	f.gotStill = r
+	if f.stillErr != nil {
+		return nil, f.stillErr
+	}
+	return f.stillResp, nil
 }
 
 func (f *fakeBridge) ListDevices(context.Context, *api2.ListDevicesRequest) (*api2.ListDevicesResponse, error) {

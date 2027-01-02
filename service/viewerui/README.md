@@ -35,15 +35,39 @@ as `adminui.tls.*`.
 | `POST /buildings/{id}/pins/{device_id}/move` | `dir=up\|down`: move a pinned device one place; answers with the whole PINNED box. 404 if the device isn't pinned, 400 for another `dir`. Requires `HX-Request` |
 | `GET /devices/{id}/sparklines` | Charts for the device's numeric readings over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
 | `GET /buildings/{id}/trends` | The Trends tab: the whole-house charts on a page of their own; 404 unless `metrics_addr` is set |
+| `GET /buildings/{id}/cameras` | The Cameras tab: a tile per camera linked to a room, with a still picture that refreshes every 30s; motion rooms first |
+| `GET /devices/{id}/still` | One picture from a device's StillImage trait (`BridgeService.GetStillImage`), `?h=` pixels tall (default 360, at most 1080). 404 for a device with no still, 502 if the bridge returns a non-image type |
+| `GET /rooms/{id}/camera/{device_id}/live` | The overlay the Cameras tab opens: one camera's WHEP player (same relay as the motion popup); 404 unless the camera is linked to the room |
 | `GET /buildings/{id}/overview/trends` | The TRENDS box's charts (the Trends page loads it): whole-house charts over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
 | `GET /buildings/{id}/events` | SSE: `HouseService.StreamHouseUpdates` (occupancy dots, open room's grid, event log) + `BridgeService.StreamUpdates` (device rows) |
 
 ## Navigation
 
 Every full page (not the building picker, and not the htmx fragments such as the camera view or popup) carries a tab bar: Home (the overview),
-Rooms (floors and rooms) and, when `metrics_addr` is set, Trends. It is a bar
+Rooms (floors and rooms), Cameras and, when `metrics_addr` is set, Trends. It is a bar
 along the bottom of a phone and a left rail from 700px up. The tab bar is the only
 way between Home and Rooms: the old "Floors & rooms" / "Overview" header links are gone.
+
+## Cameras
+
+The Cameras tab lists every camera linked to a room. Each tile shows a still
+picture and opens a live player when tapped.
+
+- **Stills, not streams.** Tiles are pictures from `GetStillImage` (a camera
+  with the `StillImage` trait; today the Frigate bridge implements it), so the
+  page never holds many live WebRTC sessions open at once. Pictures reload every
+  30s while the page is visible, each loaded off screen first so a tile doesn't
+  flash empty. A camera with no still trait shows a name-only tile, and a
+  picture that fails to load is hidden.
+- **Live.** A tap fetches the single-camera overlay into the page's
+  `#popup-slot` and plays through the same same-origin WHEP relay as the motion
+  popup. A camera that reports no usable stream has a disabled tile.
+- **Motion first.** A camera whose room shows motion sorts first and is
+  outlined, then cameras by room and name. The order is set when the page loads.
+- **Only linked cameras.** A camera not linked to a room isn't listed: its
+  stream is relayed through its room. A camera linked to two rooms is listed once.
+- **Still types.** The bridge names the picture's MIME type, so only jpeg, png,
+  webp and gif are relayed; anything else is a 502, not passed to the browser.
 
 ## Overview and exterior-motion popup
 

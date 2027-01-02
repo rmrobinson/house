@@ -1,6 +1,6 @@
 {{/* tabbar is the primary navigation: a bottom bar on phones, a left rail from
 700px up. Takes the result of the tabs func. */}}
-{{define "tabbar"}}<nav class="tabs" aria-label="Primary">{{range .}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{if eq .Icon "home"}}<path d="M4 11l8-7 8 7v9H4z"/>{{else if eq .Icon "rooms"}}<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>{{else}}<path d="M4 19V5M4 19h16M8 15l4-5 3 3 5-7"/>{{end}}</svg>{{.Label}}</a>{{end}}</nav>{{end}}
+{{define "tabbar"}}<nav class="tabs" aria-label="Primary">{{range .}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{if eq .Icon "home"}}<path d="M4 11l8-7 8 7v9H4z"/>{{else if eq .Icon "rooms"}}<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>{{else if eq .Icon "cameras"}}<rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3"/>{{else}}<path d="M4 19V5M4 19h16M8 15l4-5 3 3 5-7"/>{{end}}</svg>{{.Label}}</a>{{end}}</nav>{{end}}
 {{define "layout"}}<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -54,6 +54,16 @@
     #flash { left: calc(84px + env(safe-area-inset-left, 0px)); bottom: 0; }
     nav.tabs a { flex: none; padding: 0.6rem 0; }
   }
+  .cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 0.6rem; }
+  button.cam { position: relative; display: block; aspect-ratio: 16 / 10; padding: 0; overflow: hidden; border: none; border-radius: 14px; background: linear-gradient(160deg, #1f2723, #121715); color: var(--fg); text-align: left; cursor: pointer; }
+  button.cam:disabled { cursor: default; opacity: 0.6; }
+  button.cam.motion { box-shadow: inset 0 0 0 2px var(--accent); }
+  button.cam img.still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  button.cam img.still.failed { display: none; }
+  .cam-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 1.4rem 0.75rem 0.5rem; background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); font-weight: 500; }
+  .cam-name small { display: block; font-weight: 400; font-size: 0.75rem; color: #c4d0c8; }
+  .cam-live { position: absolute; top: 0.5rem; right: 0.6rem; font-size: 0.7rem; padding: 0.05rem 0.5rem; border-radius: 99px; background: rgba(0, 0, 0, 0.55); }
+  .cams-note { font-size: 0.8rem; }
   .box { background: var(--surface); border-radius: var(--r); margin-bottom: 0.9rem; overflow: hidden; }
   .box-title { padding: 0.75rem 1rem 0.35rem; color: var(--dim); letter-spacing: 0.08em; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; }
   .cols { display: grid; grid-template-columns: minmax(14rem, 18rem) 1fr; gap: 1rem; margin-bottom: 1rem; }
@@ -427,6 +437,49 @@ document.addEventListener('visibilitychange', function () {
   if (hiddenAt && Date.now() - hiddenAt > 30000 && matchMedia('(pointer: coarse)').matches && document.querySelector('[sse-connect]')) location.reload();
   hiddenAt = 0;
 });
+
+// Camera overlay (the motion popup, and a camera opened from the Cameras tab).
+function closePopup() {
+  var slot = document.getElementById('popup-slot');
+  if (slot) slot.replaceChildren();
+}
+// Delegated, so it works for popups swapped in by htmx; Escape closes too.
+document.addEventListener('click', function (e) {
+  if (e.target.closest('[data-close-popup]')) closePopup();
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') closePopup();
+});
+// startWhep plays one camera's WHEP stream into its <video>; the popup's
+// script calls it. Same negotiation as the single-camera view
+// (partials/camera.html), but tears down when the video leaves the page.
+async function startWhep(v) {
+  var st = v.parentElement.querySelector('.cam-status');
+  var pc = new RTCPeerConnection({iceServers: JSON.parse(v.dataset.ice).map(function (u) { return {urls: u}; })});
+  var close = function () { pc.close(); };
+  pc.ontrack = function (e) { v.srcObject = e.streams[0]; };
+  pc.onconnectionstatechange = function () { st.textContent = pc.connectionState; };
+  pc.addTransceiver('video', {direction: 'recvonly'});
+  pc.addTransceiver('audio', {direction: 'recvonly'});
+  var gone = new MutationObserver(function (_, o) { if (!v.isConnected) { close(); o.disconnect(); } });
+  gone.observe(document.body, {childList: true, subtree: true});
+  addEventListener('pagehide', close, {once: true});
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise(function (res) {
+      if (pc.iceGatheringState === 'complete') return res();
+      pc.onicegatheringstatechange = function () { pc.iceGatheringState === 'complete' && res(); };
+      setTimeout(res, 2000);
+    });
+    var r = await fetch(v.dataset.whep, {method: 'POST', headers: {'Content-Type': 'application/sdp', 'HX-Request': 'true'}, body: pc.localDescription.sdp});
+    if (!r.ok) throw new Error('WHEP ' + r.status);
+    await pc.setRemoteDescription({type: 'answer', sdp: await r.text()});
+  } catch (err) {
+    close();
+    st.textContent = 'failed: ' + err.message;
+    st.className = 'cam-status pad err';
+  }
+}
 
 // Cap the event log so a wall-mounted tab doesn't grow forever.
 document.addEventListener('htmx:oobAfterSwap', function () {
