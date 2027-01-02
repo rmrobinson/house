@@ -127,3 +127,47 @@ func TestLivePushLeavesTheFoldedSectionAlone(t *testing.T) {
 	assert.NotContains(t, sb.String(), "<details", "replacing the <details> would fold it shut")
 	assert.Contains(t, sb.String(), `id="overview-more" hx-swap-oob="innerHTML"`)
 }
+
+func TestOverviewListsRoomsByFloorWithTemperatureAndLights(t *testing.T) {
+	yes, no := true, false
+	temp := 21.46
+	onLight := func(id string, on bool) *apiDevice.Device {
+		d := lamp(on)
+		d.Id = id
+		return d
+	}
+	snap := houseSnapshot{
+		Building: &api2.Building{Id: "b1", Config: &api2.Building_Config{Name: "Home"}},
+		Floors:   []*api2.Floor{{Id: "f1", Name: "Main"}, {Id: "f2", Name: "Property", Exterior: true}},
+		Rooms: map[string][]*api2.Room{
+			"f1": {
+				{Id: "r1", Config: &api2.Room_Config{Name: "Den"}, Properties: &api2.Room_Properties{Occupied: &yes, TemperatureC: &temp},
+					Devices: []*apiDevice.Device{onLight("a", true), onLight("b", true), onLight("c", false)}},
+				{Id: "r2", Config: &api2.Room_Config{Name: "Hall"}, Properties: &api2.Room_Properties{Occupied: &no},
+					Devices: []*apiDevice.Device{onLight("d", true)}},
+				{Id: "r3", Config: &api2.Room_Config{Name: "Pantry"}},
+			},
+			"f2": {{Id: "r4", Config: &api2.Room_Config{Name: "Deck"}}},
+		},
+	}
+	ov := buildOverview(snap)
+
+	require.Len(t, ov.Floors[0].Rooms, 3)
+	den, hall, pantry := ov.Floors[0].Rooms[0], ov.Floors[0].Rooms[1], ov.Floors[0].Rooms[2]
+	assert.Equal(t, roomGlanceView{ID: "r1", Name: "Den", Motion: "yes", Temp: "21.5°", LightsOn: 2}, den)
+	assert.Equal(t, "2 lights on", den.Lights())
+	assert.Equal(t, "1 light on", hall.Lights())
+	assert.Equal(t, "no", hall.Motion)
+	assert.Equal(t, "", pantry.Lights())
+	assert.Equal(t, "unknown", pantry.Motion)
+
+	var sb strings.Builder
+	require.NoError(t, fragments.ExecuteTemplate(&sb, "overview_rest", ov))
+	html := sb.String()
+	assert.Contains(t, html, `href="/buildings/b1?room=r1"`, "a room opens on its own page")
+	assert.Contains(t, html, `href="/buildings/b1?floor=f1"`, "the floor heading still links to the floor")
+	assert.Contains(t, html, "2 lights on")
+	assert.Contains(t, html, "21.5°")
+	assert.Less(t, strings.Index(html, ">Den<"), strings.Index(html, ">Deck<"), "floor order")
+	assert.Contains(t, html, `exterior`)
+}

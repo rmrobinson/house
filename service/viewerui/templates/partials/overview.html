@@ -4,7 +4,7 @@
 <div class="glance" aria-live="off">{{range .Glance}}<div class="{{if .Alert}}alert{{end}}"><div class="val">{{.Value}}</div><div class="label">{{.Label}}{{if .Note}} · {{.Note}}{{end}}</div></div>{{end}}</div>{{end}}
 
 {{/* overview_rest is the quiet middle of the front page: what's playing and an
-EV charger only while they are in use, then the floors. */}}
+EV charger only while they are in use, then the rooms by floor. */}}
 {{define "overview_rest"}}{{if .Media}}<div class="box">
   <div class="box-title">Playing</div>
   <div class="stats">{{range .Media}}<div class="stat"><div class="label">{{.Name}}{{if .Room}} · {{.Room}}{{end}}</div><div class="val">{{.Summary}}</div></div>{{end}}</div>
@@ -13,11 +13,12 @@ EV charger only while they are in use, then the floors. */}}
   <div class="box-title">EV charging</div>
   <div class="stats">{{range .ChargingNow}}<div class="stat"><div class="label">{{.Name}}</div><div class="val">{{.Power}}</div>{{if .Session}}<div class="dim note">session {{.Session}}</div>{{end}}</div>{{end}}</div>
 </div>{{end}}
-<div class="box">
-  <div class="box-title">Floors</div>
-  <ul class="list">{{$b := .BuildingID}}
-  {{range .Floors}}<li><a href="/buildings/{{$b}}?floor={{.ID}}" class="row"><span class="dot dot-{{.Motion}}" role="img" aria-label="{{.MotionLabel}}" title="{{.MotionLabel}}"></span>{{.Name}}{{if .Exterior}} <span class="badge">exterior</span>{{end}}{{if .Active}} <span class="dim">· {{range $i, $n := .Active}}{{if $i}}, {{end}}{{$n}}{{end}}</span>{{end}}</a></li>
-  {{else}}<li class="pad dim">No floors.</li>{{end}}</ul>
+<div class="box" id="rooms">
+  <div class="box-title">Rooms</div>
+  {{$b := .BuildingID}}{{range .Floors}}<div class="sub-title"><a href="/buildings/{{$b}}?floor={{.ID}}">{{.Name}}</a>{{if .Exterior}} <span class="badge">exterior</span>{{end}}</div>
+  <ul class="list rooms">{{range .Rooms}}<li><a href="/buildings/{{$b}}?room={{.ID}}" class="row"><span class="dot dot-{{.Motion}}" role="img" aria-label="{{.MotionLabel}}" title="{{.MotionLabel}}"></span><span class="room-name">{{.Name}}</span>{{if .Temp}}<span class="room-meta">{{.Temp}}</span>{{end}}{{if .Lights}}<span class="room-meta lit">{{.Lights}}</span>{{end}}</a></li>
+  {{else}}<li class="pad dim">No rooms.</li>{{end}}</ul>
+  {{else}}<div class="pad dim">No floors.</div>{{end}}
 </div>{{end}}
 
 {{/* overview_more is everything that used to crowd the front page: the HOUSE,

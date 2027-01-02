@@ -23,7 +23,7 @@ as `adminui.tls.*`.
 | Route | Behavior |
 |---|---|
 | `GET /` | Redirects to the building's overview if there's exactly one, else lists them |
-| `GET /buildings/{id}/overview` | Landing page: a headline ("All quiet" or "N things need you", with each alert listed, an offline EV charger included; a polite live region, so a screen reader announces a new one), an inside / outside / power strip, PINNED devices, what's playing and any EV charger that is charging, and the floors. House, status and climate (with each thermostat's setpoint) are in a folded "Climate & status" section |
+| `GET /buildings/{id}/overview` | Landing page: a headline ("All quiet" or "N things need you", with each alert listed, an offline EV charger included; a polite live region, so a screen reader announces a new one), an inside / outside / power strip, PINNED devices, what's playing and any EV charger that is charging, and the rooms grouped by floor (each with a motion dot, its temperature and how many lights are on; a room opens its own page, a floor heading opens the floor). House, status and climate (with each thermostat's setpoint) are in a folded "Climate & status" section |
 | `GET /buildings/{id}/overview/events` | SSE for the overview: debounced re-render of the body, plus the exterior-motion camera popup |
 | `GET /rooms/{id}/popup` | Camera overlay for a room (every linked camera); 204 if it has none |
 | `GET /buildings/{id}` | Floor list + room list for the first floor (`?floor=`, `?room=` preselect) |

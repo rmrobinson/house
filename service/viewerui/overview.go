@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -111,10 +112,40 @@ type floorMotionView struct {
 	Motion string
 	// Active names the rooms currently showing motion.
 	Active []string
+	// Rooms is every room on the floor, for the front page's room list.
+	Rooms []roomGlanceView
 }
 
-func (f floorMotionView) MotionLabel() string {
-	switch f.Motion {
+// roomGlanceView is one room on the front page: where it is, whether it shows
+// motion, and the two numbers worth a glance (temperature, lights on).
+type roomGlanceView struct {
+	ID   string
+	Name string
+	// Motion is "yes", "no" or "unknown", as for a floor.
+	Motion string
+	// Temp is "" when no linked device reports one.
+	Temp     string
+	LightsOn int
+}
+
+// MotionLabel is the accessible name of the room's dot.
+func (r roomGlanceView) MotionLabel() string { return motionLabel(r.Motion) }
+
+// Lights is "1 light on" / "3 lights on", or "" when none are.
+func (r roomGlanceView) Lights() string {
+	switch {
+	case r.LightsOn == 1:
+		return "1 light on"
+	case r.LightsOn > 1:
+		return strconv.Itoa(r.LightsOn) + " lights on"
+	}
+	return ""
+}
+
+func (f floorMotionView) MotionLabel() string { return motionLabel(f.Motion) }
+
+func motionLabel(m string) string {
+	switch m {
 	case "yes":
 		return "motion"
 	case "no":
@@ -173,15 +204,22 @@ func buildOverview(snap houseSnapshot) overviewView {
 			if p == nil {
 				p = &api2.Room_Properties{} // no linked device has reported yet
 			}
+			row := roomGlanceView{ID: r.GetId(), Name: r.GetConfig().GetName(), Motion: "unknown", LightsOn: lightsOn(r.GetDevices())}
+			if p.TemperatureC != nil {
+				row.Temp = fmt.Sprintf("%.1f°", p.GetTemperatureC())
+			}
 			if p.Occupied != nil {
+				row.Motion = "no"
 				if fm.Motion == "unknown" {
 					fm.Motion = "no"
 				}
 				if p.GetOccupied() {
+					row.Motion = "yes"
 					fm.Motion = "yes"
 					fm.Active = append(fm.Active, r.GetConfig().GetName())
 				}
 			}
+			fm.Rooms = append(fm.Rooms, row)
 			if p.PowerDrawW != nil {
 				powerW += p.GetPowerDrawW()
 				havePower++
@@ -649,4 +687,15 @@ func anyTrue(m map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// lightsOn counts the lights that are on among a room's devices.
+func lightsOn(devices []*apiDevice.Device) int {
+	n := 0
+	for _, d := range devices {
+		if d.GetLight() != nil && d.GetLight().GetOnOff().GetState().GetIsOn() {
+			n++
+		}
+	}
+	return n
 }
