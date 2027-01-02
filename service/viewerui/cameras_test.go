@@ -65,13 +65,20 @@ func TestBuildCamerasWithNoneIsEmpty(t *testing.T) {
 	assert.Empty(t, buildCameras(frontSnap([]*api2.Room{{Id: "r1", Devices: []*apiDevice.Device{lamp(true)}}})))
 }
 
+func stillBridge(bridge *fakeBridge, ct string, data []byte) {
+	bridge.devices = map[string]*apiDevice.Device{"cam2": stillCam("cam2", "Yard cam")}
+	bridge.stillResp = &api2.GetStillImageResponse{Data: data, ContentType: ct}
+}
+
 func TestStillRelaysThePictureAndAsksForATileSize(t *testing.T) {
 	s, _, bridge := startTestServer(t)
-	bridge.stillResp = &api2.GetStillImageResponse{Data: []byte("JPEGDATA"), ContentType: "image/jpeg"}
+	stillBridge(bridge, "image/jpeg", []byte("JPEGDATA"))
 
 	rec := get(s, "/devices/cam2/still")
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "image/jpeg", rec.Header().Get("Content-Type"))
+	assert.Equal(t, "8", rec.Header().Get("Content-Length"))
+	assert.Equal(t, "private, max-age=15", rec.Header().Get("Cache-Control"), "briefly cacheable so a preload and its swap are one fetch")
 	assert.Equal(t, "JPEGDATA", rec.Body.String())
 	assert.Equal(t, "cam2", bridge.gotStill.GetDeviceId())
 	assert.EqualValues(t, 360, bridge.gotStill.GetMaxHeight())
@@ -79,24 +86,50 @@ func TestStillRelaysThePictureAndAsksForATileSize(t *testing.T) {
 
 	get(s, "/devices/cam2/still?h=99999")
 	assert.EqualValues(t, 1080, bridge.gotStill.GetMaxHeight(), "capped")
+	get(s, "/devices/cam2/still?h=1080")
+	assert.EqualValues(t, 1080, bridge.gotStill.GetMaxHeight())
 	get(s, "/devices/cam2/still?h=480")
 	assert.EqualValues(t, 480, bridge.gotStill.GetMaxHeight())
 }
 
+func TestStillAcceptsAParameterisedOrMixedCaseType(t *testing.T) {
+	s, _, bridge := startTestServer(t)
+	for _, ct := range []string{"image/jpeg; charset=binary", "Image/JPEG"} {
+		stillBridge(bridge, ct, []byte("x"))
+		rec := get(s, "/devices/cam2/still")
+		assert.Equal(t, http.StatusOK, rec.Code, ct)
+		assert.Equal(t, "image/jpeg", rec.Header().Get("Content-Type"), "served as the bare, lower-case type")
+	}
+}
+
+func TestStillOnlyServesACameraThatOffersPictures(t *testing.T) {
+	s, _, bridge := startTestServer(t)
+	stillBridge(bridge, "image/jpeg", []byte("x"))
+	bridge.devices["noStill"] = cam() // a camera with no StillImage trait
+
+	for _, id := range []string{"noStill", "lamp", "made-up"} {
+		assert.Equal(t, http.StatusNotFound, get(s, "/devices/"+id+"/still").Code, id)
+	}
+	assert.Nil(t, bridge.gotStill, "the bridge was never asked for a frame")
+}
+
 func TestStillRejections(t *testing.T) {
 	s, _, bridge := startTestServer(t)
+	stillBridge(bridge, "image/jpeg", []byte("x"))
 	for _, h := range []string{"0", "-5", "abc"} {
 		assert.Equal(t, http.StatusBadRequest, get(s, "/devices/cam2/still?h="+h).Code, h)
 	}
 
-	bridge.stillErr = status.Error(codes.Unimplemented, "no still image")
-	assert.Equal(t, http.StatusNotFound, get(s, "/devices/lamp/still").Code, "a device with no StillImage trait")
-
-	bridge.stillErr = nil
 	bridge.stillResp = &api2.GetStillImageResponse{Data: []byte("<script>alert(1)</script>"), ContentType: "text/html"}
 	rec := get(s, "/devices/cam2/still")
 	assert.Equal(t, http.StatusBadGateway, rec.Code, "only image types are relayed")
 	assert.NotContains(t, rec.Body.String(), "<script>")
+
+	bridge.stillResp = &api2.GetStillImageResponse{Data: make([]byte, maxStillBytes+1), ContentType: "image/jpeg"}
+	assert.Equal(t, http.StatusBadGateway, get(s, "/devices/cam2/still").Code, "an oversized picture")
+
+	bridge.stillErr = status.Error(codes.Unimplemented, "no still image")
+	assert.Equal(t, http.StatusNotFound, get(s, "/devices/cam2/still").Code, "the bridge says it has none")
 
 	bridge.stillErr = status.Error(codes.Unavailable, "bridge down")
 	assert.GreaterOrEqual(t, get(s, "/devices/cam2/still").Code, 500)
@@ -123,4 +156,33 @@ func TestPopupHelpersLiveInTheLayoutForEveryPage(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(body, "function startWhep("), path)
 		assert.Equal(t, 1, strings.Count(body, "function closePopup("), path)
 	}
+}
+
+func TestBuildCamerasListsACameraLinkedToTwoRoomsOnce(t *testing.T) {
+	c := stillCam("c1", "Hall cam")
+	snap := frontSnap([]*api2.Room{
+		{Id: "r1", Config: &api2.Room_Config{Name: "Hall"}, Devices: []*apiDevice.Device{c}},
+		{Id: "r2", Config: &api2.Room_Config{Name: "Porch"}, Devices: []*apiDevice.Device{c}},
+	})
+	got := buildCameras(snap)
+	require.Len(t, got, 1)
+	assert.Equal(t, "Hall", got[0].Room, "the first room wins")
+}
+
+func TestCamerasPageTileWithoutAStreamIsDisabled(t *testing.T) {
+	s, house, _ := startTestServer(t)
+	dead := stillCam("cam3", "Attic cam")
+	dead.GetCamera().GetMediaStream().GetState().Url = ""
+	house.setExtraDevice(dead)
+	body := get(s, "/buildings/b1/cameras").Body.String()
+	assert.NotContains(t, body, `hx-get="/rooms/r1/camera/cam3/live"`)
+	assert.Contains(t, body, "disabled")
+}
+
+func TestCamerasPageScriptStopsWhenTheBoxIsGone(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	body := get(s, "/buildings/b1/cameras").Body.String()
+	assert.Contains(t, body, "clearInterval(timer)", "a timer must not outlive its page")
+	assert.Contains(t, body, "visibilitychange", "catch up when the page is shown again")
+	assert.Contains(t, body, "img.dataset.loading", "one request per tile at a time")
 }

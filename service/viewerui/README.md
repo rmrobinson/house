@@ -36,7 +36,7 @@ as `adminui.tls.*`.
 | `GET /devices/{id}/sparklines` | Charts for the device's numeric readings over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
 | `GET /buildings/{id}/trends` | The Trends tab: the whole-house charts on a page of their own; 404 unless `metrics_addr` is set |
 | `GET /buildings/{id}/cameras` | The Cameras tab: a tile per camera linked to a room, with a still picture that refreshes every 30s; motion rooms first |
-| `GET /devices/{id}/still` | One picture from a device's StillImage trait (`BridgeService.GetStillImage`), `?h=` pixels tall (default 360, at most 1080). 404 for a device with no still, 502 if the bridge returns a non-image type |
+| `GET /devices/{id}/still` | One picture from a camera's StillImage trait (`BridgeService.GetStillImage`), `?h=` pixels tall (default 360, at most 1080). 404 for a device that isn't a camera with a still trait, 502 if the bridge returns a non-image type or more than 2 MiB |
 | `GET /rooms/{id}/camera/{device_id}/live` | The overlay the Cameras tab opens: one camera's WHEP player (same relay as the motion popup); 404 unless the camera is linked to the room |
 | `GET /buildings/{id}/overview/trends` | The TRENDS box's charts (the Trends page loads it): whole-house charts over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
 | `GET /buildings/{id}/events` | SSE: `HouseService.StreamHouseUpdates` (occupancy dots, open room's grid, event log) + `BridgeService.StreamUpdates` (device rows) |
@@ -62,12 +62,21 @@ picture and opens a live player when tapped.
 - **Live.** A tap fetches the single-camera overlay into the page's
   `#popup-slot` and plays through the same same-origin WHEP relay as the motion
   popup. A camera that reports no usable stream has a disabled tile.
-- **Motion first.** A camera whose room shows motion sorts first and is
-  outlined, then cameras by room and name. The order is set when the page loads.
+- **Motion first.** A camera whose room reports occupied (the signal behind the
+  floor motion dots) sorts first and is outlined, then cameras by room and name.
+  The order is set when the page loads.
 - **Only linked cameras.** A camera not linked to a room isn't listed: its
   stream is relayed through its room. A camera linked to two rooms is listed once.
-- **Still types.** The bridge names the picture's MIME type, so only jpeg, png,
-  webp and gif are relayed; anything else is a 502, not passed to the browser.
+- **Still types and size.** The bridge names the picture's MIME type, so only
+  jpeg, png, webp and gif are relayed (parameters and case are ignored);
+  anything else, or a picture over 2 MiB, is a 502 and is logged with the device
+  id. The route only serves a device that is a camera with the still trait.
+- **Load on the bridge.** Each open Cameras tab asks for every tile's picture
+  every 30s, with no server-side cache shared between tabs: a wall of tablets
+  multiplies the captures. Responses are `private, max-age=15`, so a tile's
+  off-screen preload and the swap that follows are one fetch.
+- **Overlay focus.** A tapped tile's overlay takes focus and keeps Tab inside
+  it; closing (✕, Escape) stops the stream and returns focus to the tile.
 
 ## Overview and exterior-motion popup
 

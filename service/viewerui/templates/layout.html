@@ -439,10 +439,38 @@ document.addEventListener('visibilitychange', function () {
 });
 
 // Camera overlay (the motion popup, and a camera opened from the Cameras tab).
+var popupOpener = null; // the tile that opened the overlay, so focus can go back to it
 function closePopup() {
   var slot = document.getElementById('popup-slot');
-  if (slot) slot.replaceChildren();
+  if (!slot) return;
+  // Close each stream now rather than waiting for the observer to notice it left the page.
+  slot.querySelectorAll('video').forEach(function (v) { if (v.closeStream) v.closeStream(); });
+  var had = slot.firstChild !== null;
+  slot.replaceChildren();
+  if (had && popupOpener && popupOpener.isConnected) popupOpener.focus();
+  popupOpener = null;
 }
+// An overlay the user asked for (a tapped camera tile) takes focus, and Tab
+// stays inside it; the motion popup opens by itself and never steals focus.
+document.addEventListener('htmx:afterSwap', function (e) {
+  var from = e.detail.requestConfig && e.detail.requestConfig.elt;
+  if (!from || !from.matches || !from.matches('button.cam')) return;
+  var close = document.querySelector('#popup-slot [data-close-popup]');
+  if (!close) return;
+  popupOpener = from;
+  close.focus();
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Tab') return;
+  var dlg = document.querySelector('#popup-slot [role=dialog]');
+  if (!dlg || !popupOpener) return;
+  var items = dlg.querySelectorAll('button, video[controls]');
+  if (!items.length) return;
+  var first = items[0], last = items[items.length - 1];
+  if (!dlg.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 // Delegated, so it works for popups swapped in by htmx; Escape closes too.
 document.addEventListener('click', function (e) {
   if (e.target.closest('[data-close-popup]')) closePopup();
@@ -463,6 +491,7 @@ async function startWhep(v) {
   pc.addTransceiver('audio', {direction: 'recvonly'});
   var gone = new MutationObserver(function (_, o) { if (!v.isConnected) { close(); o.disconnect(); } });
   gone.observe(document.body, {childList: true, subtree: true});
+  v.closeStream = function () { close(); gone.disconnect(); };
   addEventListener('pagehide', close, {once: true});
   try {
     await pc.setLocalDescription(await pc.createOffer());
@@ -476,6 +505,7 @@ async function startWhep(v) {
     await pc.setRemoteDescription({type: 'answer', sdp: await r.text()});
   } catch (err) {
     close();
+    gone.disconnect();
     st.textContent = 'failed: ' + err.message;
     st.className = 'cam-status pad err';
   }

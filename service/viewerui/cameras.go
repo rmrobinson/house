@@ -1,12 +1,14 @@
 package main
 
 import (
+	"mime"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
+	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -23,6 +25,8 @@ const stillRefreshSeconds = 30
 const (
 	defaultStillHeight = 360
 	maxStillHeight     = 1080
+	// maxStillBytes caps a relayed picture; a 1080-line JPEG is well under it, and it sits below gRPC's own 4 MiB receive limit so this cap is the one that applies.
+	maxStillBytes = 2 << 20
 )
 
 // cameraTile is one camera on the Cameras tab.
@@ -70,7 +74,7 @@ func buildCameras(snap houseSnapshot) []cameraTile {
 					continue
 				}
 				seen[d.GetId()] = true
-				url, _ := whepURL(d.GetCamera().GetMediaStream())
+				whep, _ := whepURL(d.GetCamera().GetMediaStream())
 				out = append(out, cameraTile{
 					DeviceID: d.GetId(),
 					RoomID:   r.GetId(),
@@ -78,7 +82,7 @@ func buildCameras(snap houseSnapshot) []cameraTile {
 					Room:     r.GetConfig().GetName(),
 					HasStill: d.GetCamera().GetStillImage() != nil,
 					Motion:   r.GetProperties().GetOccupied(),
-					Live:     url != "",
+					Live:     whep != "",
 				})
 			}
 		}
@@ -116,7 +120,7 @@ func (s *Server) handleCameras(w http.ResponseWriter, r *http.Request) {
 // refused rather than relayed.
 var stillTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true}
 
-// handleStill relays one picture from a device's StillImage trait. ?h= asks
+// handleStill relays one picture from a camera's StillImage trait. ?h= asks
 // for a picture at most that many pixels tall (default 360, at most 1080).
 func (s *Server) handleStill(w http.ResponseWriter, r *http.Request) {
 	height := defaultStillHeight
@@ -127,6 +131,17 @@ func (s *Server) handleStill(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		height = min(n, maxStillHeight)
+	}
+	// Only a camera that offers pictures: the route must not be a way to ask a
+	// bridge for a frame from whatever device id a caller makes up.
+	d, err := s.bridge.GetDevice(r.Context(), &api2.GetDeviceRequest{Id: r.PathValue("id")})
+	if err != nil {
+		s.httpError(w, r, err)
+		return
+	}
+	if d.GetCamera().GetStillImage() == nil {
+		http.NotFound(w, r)
+		return
 	}
 	resp, err := s.bridge.GetStillImage(r.Context(), &api2.GetStillImageRequest{
 		DeviceId:        r.PathValue("id"),
@@ -141,12 +156,23 @@ func (s *Server) handleStill(w http.ResponseWriter, r *http.Request) {
 		s.httpError(w, r, err)
 		return
 	}
-	if !stillTypes[resp.GetContentType()] {
-		s.logger.Warn("refused a still of an unexpected type")
+	ct, _, _ := mime.ParseMediaType(resp.GetContentType())
+	if !stillTypes[ct] {
+		s.logger.Warn("refused a still of an unexpected type", zap.String("device_id", r.PathValue("id")), zap.String("content_type", resp.GetContentType()))
 		http.Error(w, "the camera returned an unsupported picture type", http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", resp.GetContentType())
+	if len(resp.GetData()) > maxStillBytes {
+		s.logger.Warn("refused an oversized still", zap.String("device_id", r.PathValue("id")), zap.Int("bytes", len(resp.GetData())))
+		http.Error(w, "the camera's picture is too large", http.StatusBadGateway)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", ct)
+	h.Set("Content-Length", strconv.Itoa(len(resp.GetData())))
+	// Briefly cacheable so the tile's off-screen preload and the swap that follows
+	// are one fetch; the refresh adds a new query each time, so it is never stale.
+	h.Set("Cache-Control", "private, max-age=15")
 	w.Write(resp.GetData())
 }
 
