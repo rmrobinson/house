@@ -79,7 +79,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			}
 			// A row for a device not on this page has no matching id and
 			// is simply dropped by htmx.
-			dv := deviceToView(du.GetDevice())
+			dv := s.viewOf(du.GetDevice())
 			if !s.writeFragments(w, "device_row_oob", dv) || !s.writeFragments(w, "device_readings_oob", dv) {
 				return
 			}

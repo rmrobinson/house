@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"net"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -182,6 +182,24 @@ type fakeBridge struct {
 	updates chan *api2.Update
 	// devices, when it has the requested ID, is returned from GetDevice.
 	devices map[string]*apiDevice.Device
+	// listed is what ListDevices returns (the overview's all-devices list).
+	listed []*apiDevice.Device
+	// stillResp/stillErr are what GetStillImage returns; gotStill is the last request.
+	stillResp *api2.GetStillImageResponse
+	stillErr  error
+	gotStill  *api2.GetStillImageRequest
+}
+
+func (f *fakeBridge) GetStillImage(_ context.Context, r *api2.GetStillImageRequest) (*api2.GetStillImageResponse, error) {
+	f.gotStill = r
+	if f.stillErr != nil {
+		return nil, f.stillErr
+	}
+	return f.stillResp, nil
+}
+
+func (f *fakeBridge) ListDevices(context.Context, *api2.ListDevicesRequest) (*api2.ListDevicesResponse, error) {
+	return &api2.ListDevicesResponse{Devices: f.listed}, nil
 }
 
 func (f *fakeBridge) GetDevice(_ context.Context, r *api2.GetDeviceRequest) (*apiDevice.Device, error) {
@@ -337,12 +355,12 @@ func TestRoomDetailShowsPropertiesTogglesAndCameraButton(t *testing.T) {
 	body := get(s, "/rooms/r1", "HX-Request", "true").Body.String()
 
 	assert.Contains(t, body, "21.4°C", "70.5°F shown in Celsius")
-	assert.Contains(t, body, "[ OFF ]")
+	assert.Contains(t, body, ">Off<")
 	assert.Contains(t, body, `hx-post="/devices/lamp/commands"`)
 	assert.Contains(t, body, `hx-vals='{"on": "true"}'`)
 	assert.Contains(t, body, `hx-get="/rooms/r1/camera/cam1"`)
 	assert.Contains(t, body, `<button class="action" hx-get="/rooms/r1/camera/cam1"`, "a lone camera gets its own row button")
-	assert.Contains(t, body, "[ VIEW ]")
+	assert.Contains(t, body, ">View<")
 	assert.NotContains(t, body, "<dialog")
 }
 
@@ -448,7 +466,7 @@ func TestDeviceCommandSendsOnOffAndReturnsUpdatedRow(t *testing.T) {
 	require.NotNil(t, bridge.gotCmd)
 	assert.Equal(t, "lamp", bridge.gotCmd.GetDeviceId())
 	assert.True(t, bridge.gotCmd.GetOnOff().GetOn())
-	assert.Contains(t, rec.Body.String(), "[ ON ]")
+	assert.Contains(t, rec.Body.String(), ">On<")
 	assert.NotContains(t, rec.Body.String(), "hx-swap-oob")
 }
 
@@ -603,7 +621,7 @@ func TestRoomDetailShowsDimmerBesideToggle(t *testing.T) {
 	body := get(s, "/rooms/r1", "HX-Request", "true").Body.String()
 	assert.Contains(t, body, `type="range"`)
 	assert.Contains(t, body, `value="40"`)
-	assert.Contains(t, body, "[ OFF ]")
+	assert.Contains(t, body, ">Off<")
 }
 
 func TestDeviceCommandFailureKeepsRowWithError(t *testing.T) {
@@ -694,7 +712,7 @@ func TestRoomDetailOffersEveryCamera(t *testing.T) {
 	assert.Contains(t, sb.String(), "/rooms/r1/camera/cam2")
 	assert.Contains(t, sb.String(), "<dialog", "several cameras: one VIEW opens a picker")
 	assert.Contains(t, sb.String(), ">Garage cam</button>")
-	assert.Equal(t, 1, strings.Count(sb.String(), "[ VIEW ]"), "a single VIEW, not one per camera")
+	assert.Equal(t, 1, strings.Count(sb.String(), ">View<"), "a single VIEW, not one per camera")
 }
 
 func TestA11yAttributes(t *testing.T) {
@@ -788,7 +806,7 @@ func TestStandingDeskPresetsAreControlsAndSendMode(t *testing.T) {
 	var sb strings.Builder
 	require.NoError(t, fragments.ExecuteTemplate(&sb, "device_row", dv))
 	assert.Contains(t, sb.String(), `{"mode": "preset_4_sit"}`)
-	assert.Contains(t, sb.String(), "[ 4 SIT ]")
+	assert.Contains(t, sb.String(), "4 SIT")
 }
 
 func garageDoor(pos apiTrait.OpenClose_Position, canControl bool) *apiDevice.Device {
@@ -822,18 +840,18 @@ func TestGarageDoorButtonOffersTheOppositeAction(t *testing.T) {
 	html := renderRow(t, closed)
 	assert.Contains(t, html, `name="door" value="open"`)
 	assert.Contains(t, html, `type="password"`)
-	assert.Contains(t, html, "[ OPEN ]")
-	assert.NotContains(t, html, "[ CLOSE ]")
+	assert.Contains(t, html, ">Open<")
+	assert.NotContains(t, html, ">Close<")
 
 	open := deviceToView(garageDoor(apiTrait.OpenClose_POSITION_OPEN, true))
 	require.Len(t, open.Readings, 1)
 	assert.Equal(t, houseview.Reading{Label: "Door", Value: "Open"}, open.Readings[0])
 	html = renderRow(t, open)
 	assert.Contains(t, html, `{"door": "close"}`)
-	assert.Contains(t, html, "[ CLOSE ]")
+	assert.Contains(t, html, ">Close<")
 	assert.Contains(t, html, `hx-confirm=`)
 	assert.NotContains(t, html, `type="password"`, "closing never asks for a PIN")
-	assert.NotContains(t, html, "[ OPEN ]")
+	assert.NotContains(t, html, ">Open<")
 }
 
 func TestGarageDoorUnknownPositionOffersOnlyTrigger(t *testing.T) {
@@ -845,9 +863,9 @@ func TestGarageDoorUnknownPositionOffersOnlyTrigger(t *testing.T) {
 	html := renderRow(t, dv)
 	assert.Contains(t, html, `name="door" value="trigger"`)
 	assert.Contains(t, html, `type="password"`)
-	assert.Contains(t, html, "[ TRIGGER ]")
-	assert.NotContains(t, html, "[ OPEN ]")
-	assert.NotContains(t, html, "[ CLOSE ]")
+	assert.Contains(t, html, ">Trigger<")
+	assert.NotContains(t, html, ">Open<")
+	assert.NotContains(t, html, ">Close<")
 }
 
 // testPINGate is a gate for pin, hashed at bcrypt's minimum cost to keep tests fast.
@@ -1016,9 +1034,9 @@ func TestDeviceRowRendersMediaControlsGatedOnSkipCapability(t *testing.T) {
 	require.NoError(t, fragments.ExecuteTemplate(&sb, "device_row_cells", deviceToView(speaker("Kitchen Speaker", true, false, true))))
 	body := sb.String()
 
-	assert.Contains(t, body, `[ || ]`, "playing shows the pause icon")
+	assert.Contains(t, body, `⏸`, "playing shows the pause icon")
 	assert.Contains(t, body, `hx-vals='{"playback": "pause"}'`)
-	assert.Contains(t, body, `aria-label="Kitchen Speaker next" hx-post="/devices/speaker-Kitchen Speaker/commands" hx-vals='{"skip": "forward"}' hx-target="#device-speaker-Kitchen_20Speaker" hx-swap="outerHTML" hx-disabled-elt="this">[ &gt;| ]`)
+	assert.Contains(t, body, `aria-label="Kitchen Speaker next" hx-post="/devices/speaker-Kitchen%20Speaker/commands" hx-vals='{"skip": "forward"}' hx-target="#device-speaker-Kitchen_20Speaker" hx-swap="outerHTML" hx-disabled-elt="this">⏭`)
 	assert.Contains(t, body, ` disabled aria-label="Kitchen Speaker next"`, "can_skip_forward false disables next")
 	assert.NotContains(t, body, ` disabled aria-label="Kitchen Speaker previous"`, "can_skip_backward true enables previous")
 	assert.Contains(t, body, `class="volume" name="volume" min="0" max="16" step="1" value="7"`)

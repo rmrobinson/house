@@ -78,6 +78,13 @@ func main() {
 		logger.Fatal("unable to start viewer ui", zap.Error(err))
 	}
 
+	// Pinned overview devices live in this same config file, written back
+	// with PersistValue (not viper.WriteConfig, which would dump every
+	// resolved secret, door_pin_hash included, into it).
+	s.pins = newPinStore(viper.GetStringSlice(pinKey), func(ids []string) error {
+		return configutil.PersistValue(configPath, pinKey, ids)
+	})
+
 	// Opening the garage door asks for this PIN; unset, those actions are refused.
 	if s.doorPIN, err = newPINGate(viper.GetString("viewerui.door_pin_hash")); err != nil {
 		logger.Fatal("invalid viewerui.door_pin_hash", zap.Error(err))

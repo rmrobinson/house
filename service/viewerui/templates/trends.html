@@ -1,0 +1,6 @@
+{{define "title"}}Trends · {{.Name}}{{end}}
+{{define "content"}}
+{{template "tabbar" tabs .ID "trends" .Trends}}
+<h1>Trends</h1>
+<div class="box" id="trends" hx-get="/buildings/{{.ID}}/overview/trends" hx-trigger="load" hx-swap="innerHTML"><div class="box-title">TRENDS</div><div class="pad dim">loading…</div></div>
+{{end}}

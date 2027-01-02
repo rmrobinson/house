@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"go.uber.org/zap"
 
@@ -36,10 +40,12 @@ type houseSnapshot struct {
 	// usable one; WeatherNote then says why.
 	Weather     *weatherv1.WeatherReading
 	WeatherNote string
+	// Pinned is the pinned device IDs in display order (see pinstore.go).
+	Pinned []string
 }
 
 func (s *Server) loadSnapshot(ctx context.Context, buildingID string) (houseSnapshot, error) {
-	snap := houseSnapshot{Rooms: map[string][]*api2.Room{}}
+	snap := houseSnapshot{Rooms: map[string][]*api2.Room{}, Pinned: s.pins.IDs()}
 	var err error
 	if snap.Building, err = s.house.GetBuilding(ctx, &api2.GetBuildingRequest{Id: buildingID}); err != nil {
 		return snap, err
@@ -106,10 +112,40 @@ type floorMotionView struct {
 	Motion string
 	// Active names the rooms currently showing motion.
 	Active []string
+	// Rooms is every room on the floor, for the front page's room list.
+	Rooms []roomGlanceView
 }
 
-func (f floorMotionView) MotionLabel() string {
-	switch f.Motion {
+// roomGlanceView is one room on the front page: where it is, whether it shows
+// motion, and the two numbers worth a glance (temperature, lights on).
+type roomGlanceView struct {
+	ID   string
+	Name string
+	// Motion is "yes", "no" or "unknown", as for a floor.
+	Motion string
+	// Temp is "" when no linked device reports one.
+	Temp     string
+	LightsOn int
+}
+
+// MotionLabel is the accessible name of the room's dot.
+func (r roomGlanceView) MotionLabel() string { return motionLabel(r.Motion) }
+
+// Lights is "1 light on" / "3 lights on", or "" when none are.
+func (r roomGlanceView) Lights() string {
+	switch {
+	case r.LightsOn == 1:
+		return "1 light on"
+	case r.LightsOn > 1:
+		return strconv.Itoa(r.LightsOn) + " lights on"
+	}
+	return ""
+}
+
+func (f floorMotionView) MotionLabel() string { return motionLabel(f.Motion) }
+
+func motionLabel(m string) string {
+	switch m {
 	case "yes":
 		return "motion"
 	case "no":
@@ -134,7 +170,17 @@ type overviewView struct {
 	Thermostats []thermostatView
 	Media       []mediaView
 	Chargers    []chargerView
-	Floors      []floorMotionView
+	// ChargingNow is the subset of Chargers actually charging: the front page
+	// shows an EV charger only while it is in use.
+	ChargingNow []chargerView
+	// Headline is "All quiet" or "N things need you"; Attention lists the
+	// things, and Subline is the quiet line under the headline (mode, who is
+	// home). Glance is the three-number strip: inside, outside, power.
+	Headline  string
+	Subline   string
+	Attention []attentionView
+	Glance    []tileView
+	Floors    []floorMotionView
 	// ExteriorActive is true while any exterior room shows motion; the
 	// client keys the camera popup's auto-close off it.
 	ExteriorActive bool
@@ -158,15 +204,22 @@ func buildOverview(snap houseSnapshot) overviewView {
 			if p == nil {
 				p = &api2.Room_Properties{} // no linked device has reported yet
 			}
+			row := roomGlanceView{ID: r.GetId(), Name: r.GetConfig().GetName(), Motion: "unknown", LightsOn: lightsOn(r.GetDevices())}
+			if p.TemperatureC != nil {
+				row.Temp = fmt.Sprintf("%.1f°", p.GetTemperatureC())
+			}
 			if p.Occupied != nil {
+				row.Motion = "no"
 				if fm.Motion == "unknown" {
 					fm.Motion = "no"
 				}
 				if p.GetOccupied() {
+					row.Motion = "yes"
 					fm.Motion = "yes"
 					fm.Active = append(fm.Active, r.GetConfig().GetName())
 				}
 			}
+			fm.Rooms = append(fm.Rooms, row)
 			if p.PowerDrawW != nil {
 				powerW += p.GetPowerDrawW()
 				havePower++
@@ -234,7 +287,99 @@ func buildOverview(snap houseSnapshot) overviewView {
 	v.StatusTiles = statusTiles(snap)
 	v.Media = mediaPlaying(snap)
 	v.Chargers = chargers(snap)
+	for _, c := range v.Chargers {
+		if c.State == "Charging" {
+			v.ChargingNow = append(v.ChargingNow, c)
+		}
+	}
+	v.Attention = attention(v.Tiles, v.StatusTiles, v.Interior, v.Exterior)
+	for _, c := range v.Chargers {
+		if c.State == "Offline" {
+			v.Attention = append(v.Attention, attentionView{Title: c.Name + ": Offline"})
+		}
+	}
+	v.Headline = headline(len(v.Attention))
+	v.Subline = subline(v.Tiles)
+	v.Glance = glance(v)
 	return v
+}
+
+// attentionView is one thing that needs the user: an alerting tile, reworded.
+type attentionView struct {
+	Title string
+	Note  string
+}
+
+// attention collects every alerting tile (a leak, a UPS on battery, offline or
+// low-battery devices, air quality over its threshold) so the front page can
+// say so up front instead of leaving them to be noticed among the readings.
+func attention(groups ...[]tileView) []attentionView {
+	var out []attentionView
+	seen := map[string]bool{}
+	for _, g := range groups {
+		for _, t := range g {
+			title := t.Label + ": " + t.Value
+			if t.Alert && !seen[title] {
+				seen[title] = true
+				out = append(out, attentionView{Title: title, Note: t.Note})
+			}
+		}
+	}
+	return out
+}
+
+func headline(n int) string {
+	switch n {
+	case 0:
+		return "All quiet"
+	case 1:
+		return "1 thing needs you"
+	default:
+		return fmt.Sprintf("%d things need you", n)
+	}
+}
+
+// subline is the building's mode and occupancy, e.g. "Home mode · Occupied",
+// read from the HOUSE tiles by label.
+func subline(tiles []tileView) string {
+	val := func(label string) string {
+		for _, t := range tiles {
+			if t.Label == label && t.Value != "" && t.Value != "—" {
+				return t.Value
+			}
+		}
+		return ""
+	}
+	var parts []string
+	if m := val("Mode"); m != "" {
+		r, n := utf8.DecodeRuneInString(m)
+		parts = append(parts, string(unicode.ToUpper(r))+strings.ToLower(m[n:])+" mode")
+	}
+	if o := val("House"); o != "" {
+		parts = append(parts, o)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// glance is the three numbers worth a look every day: inside, outside, power.
+func glance(v overviewView) []tileView {
+	inside := tileView{Label: "Inside", Value: "—"}
+	if len(v.Interior) > 0 {
+		inside.Value = v.Interior[0].Value
+	}
+	outside := tileView{Label: "Outside", Value: "—"}
+	// exteriorTiles leads with Temp when the weather server has a reading, and
+	// with a single "Weather" placeholder when it hasn't.
+	if len(v.Exterior) > 0 && v.Exterior[0].Label == "Temp" {
+		outside.Value, outside.Note = v.Exterior[0].Value, v.Exterior[0].Note
+	}
+	power := tileView{Label: "Power", Value: "—"}
+	for _, t := range v.Tiles {
+		if t.Label == "Power" {
+			power.Value = t.Value
+		}
+	}
+	return []tileView{inside, outside, power}
 }
 
 func orDash(s string) string {
@@ -294,6 +439,11 @@ type overviewPageData struct {
 	ID       string
 	Name     string
 	Overview overviewView
+	// Pinned is the PINNED box. It is rendered outside the live-swapped
+	// overview bodies (like TRENDS), so a re-render can't reset a slider
+	// mid-drag; its rows update through per-device pushes instead. Built only
+	// for the page itself: the debounced re-render never shows it.
+	Pinned pinnedView
 	// Trends is whether to show the TRENDS box (a metrics server is configured).
 	Trends bool
 }
@@ -306,7 +456,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ov := buildOverview(snap)
-	s.renderPage(w, "overview", overviewPageData{ID: id, Name: ov.Name, Overview: ov, Trends: s.metrics != nil})
+	s.renderPage(w, "overview", overviewPageData{ID: id, Name: ov.Name, Overview: ov, Pinned: buildPinned(snap), Trends: s.metrics != nil})
 }
 
 // popupCamera is one camera in the motion popup.
@@ -377,6 +527,13 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 		s.httpError(w, r, err)
 		return
 	}
+	// What the PINNED box on this page shows, so a pin change made elsewhere,
+	// or a pinned device reappearing, can be pushed as the whole box.
+	lastPins := snap.Pinned
+	// unresolved: pins a reload already failed to show, so their updates
+	// don't each trigger another reload.
+	shown, unresolved := pinnedShown(buildPinned(snap)), map[string]bool{}
+
 	// exterior maps exterior room ID -> last seen occupied.
 	exterior := snap.exteriorRooms()
 	active := anyTrue(exterior)
@@ -413,6 +570,30 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// syncPinned pushes the whole PINNED box, current as of now. False only on
+	// a write error that should end the stream.
+	syncPinned := func() bool {
+		cur, err := s.loadSnapshot(ctx, buildingID)
+		if err != nil {
+			s.logger.Warn("overview: unable to refresh pinned devices", zap.String("building_id", buildingID), zap.Error(err))
+			return true
+		}
+		pv := buildPinned(cur)
+		pv.OOB = true
+		lastPins, shown = cur.Pinned, pinnedShown(pv)
+		unresolved = map[string]bool{}
+		for _, id := range lastPins {
+			if !shown[id] {
+				unresolved[id] = true
+			}
+		}
+		if !s.writeFragments(w, "pinned_box", pv) {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -423,6 +604,10 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
+			// Pins changed by another tab or phone show up here, within a heartbeat.
+			if !slices.Equal(s.pins.IDs(), lastPins) && !syncPinned() {
+				return
+			}
 
 		case hu := <-roomUpdates:
 			schedule()
@@ -452,8 +637,28 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 		case u := <-devUpdates:
 			// Thermostats, media, lights, UPSes, batteries and reachability
 			// all feed the overview; the debounce absorbs chatty telemetry.
-			if u.GetDeviceUpdate().GetDevice() != nil {
-				schedule()
+			d := u.GetDeviceUpdate().GetDevice()
+			if d == nil {
+				continue
+			}
+			schedule()
+			// A pinned device's tile is live too: pushed by itself (the
+			// PINNED box isn't part of the debounced re-render), so a
+			// toggle made elsewhere shows up at once. An open bottom sheet
+			// is not pushed to: its own commands answer with the new row.
+			if u.GetAction() != api2.Update_REMOVED && s.pins.Has(d.GetId()) {
+				// No row on this page to update (it was hidden at load, or was
+				// pinned since): redraw the whole box instead.
+				if (!shown[d.GetId()] && !unresolved[d.GetId()]) || !slices.Equal(s.pins.IDs(), lastPins) {
+					if !syncPinned() {
+						return
+					}
+					continue
+				}
+				if !s.writeFragments(w, "pin_tile_oob", s.viewOf(d)) {
+					return
+				}
+				flusher.Flush()
 			}
 
 		case <-weatherUpdates:
@@ -482,4 +687,15 @@ func anyTrue(m map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// lightsOn counts the lights that are on among a room's devices.
+func lightsOn(devices []*apiDevice.Device) int {
+	n := 0
+	for _, d := range devices {
+		if d.GetLight() != nil && d.GetLight().GetOnOff().GetState().GetIsOn() {
+			n++
+		}
+	}
+	return n
 }

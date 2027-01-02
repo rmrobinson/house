@@ -1,41 +1,80 @@
-{{/* The overview body is two swap targets with the TRENDS box between them:
-overview_top (house, status, climate) and overview_rest (media, EV charger,
-motion). TRENDS lives outside both so a live re-render doesn't reset its
-charts; see overview_trends.go. */}}
-{{define "overview_top"}}<div class="box">
-  <div class="box-title">HOUSE</div>
+{{define "overview_top"}}<h2 class="headline{{if .Attention}} attn{{end}}">{{.Headline}}</h2>
+{{if .Subline}}<div class="subline dim">{{.Subline}}</div>{{end}}
+{{if .Attention}}<ul class="attention">{{range .Attention}}<li><b>{{.Title}}</b>{{if .Note}}<span>{{.Note}}</span>{{end}}</li>{{end}}</ul>{{end}}
+<div class="glance" aria-live="off">{{range .Glance}}<div class="{{if .Alert}}alert{{end}}"><div class="val">{{.Value}}</div><div class="label">{{.Label}}{{if .Note}} · {{.Note}}{{end}}</div></div>{{end}}</div>{{end}}
+
+{{/* overview_rest is the quiet middle of the front page: what's playing and an
+EV charger only while they are in use, then the rooms by floor. */}}
+{{define "overview_rest"}}{{if .Media}}<div class="box">
+  <div class="box-title">Playing</div>
+  <div class="stats media">{{range .Media}}<div class="stat"><div class="label">{{.Name}}{{if .Room}} · {{.Room}}{{end}}</div><div class="val">{{.Summary}}</div></div>{{end}}</div>
+</div>{{end}}
+{{if .ChargingNow}}<div class="box">
+  <div class="box-title">EV charging</div>
+  <div class="stats">{{range .ChargingNow}}<div class="stat"><div class="label">{{.Name}}</div><div class="val">{{.Power}}</div>{{if .Session}}<div class="dim note">session {{.Session}}</div>{{end}}</div>{{end}}</div>
+</div>{{end}}
+<div class="box" id="rooms">
+  <div class="box-title">Rooms</div>
+  {{$b := .BuildingID}}{{range .Floors}}<div class="sub-title"><a href="/buildings/{{$b}}?floor={{.ID}}">{{.Name}}</a>{{if .Exterior}} <span class="badge">exterior</span>{{end}}</div>
+  <ul class="list rooms">{{range .Rooms}}<li><a href="/buildings/{{$b}}?room={{.ID}}" class="row"><span class="dot dot-{{.Motion}}" role="img" aria-label="{{.MotionLabel}}" title="{{.MotionLabel}}"></span><span class="room-name">{{.Name}}</span>{{if .Temp}}<span class="room-meta">{{.Temp}}</span>{{end}}{{if .Lights}}<span class="room-meta lit">{{.Lights}}</span>{{end}}</a></li>
+  {{else}}<li class="pad dim">No rooms.</li>{{end}}</ul>
+  {{else}}<div class="pad dim">No floors.</div>{{end}}
+</div>{{end}}
+
+{{/* overview_more is everything that used to crowd the front page: the HOUSE,
+STATUS and CLIMATE readings. It sits inside a closed <details> (outside the
+pushed region, so a live re-render doesn't fold it shut). */}}
+{{define "overview_more"}}<div class="box">
+  <div class="box-title">House</div>
   <div class="stats">{{range .Tiles}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}</div>
 </div>
 <div class="box">
-  <div class="box-title">STATUS</div>
+  <div class="box-title">Status</div>
   <div class="stats">{{range .StatusTiles}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}</div>
 </div>
 <div class="box">
-  <div class="box-title">CLIMATE</div>
+  <div class="box-title">Climate</div>
   <div class="sub-title">Interior</div>
   <div class="stats">{{range .Interior}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}{{range .Thermostats}}<div class="stat"><div class="label">{{.Name}}</div><div class="val">{{.Setpoint}}</div><div class="dim note">set point · now {{.Current}}{{if .Mode}} · {{.Mode}}{{end}}{{if .Hold}} · hold{{end}}</div></div>{{end}}</div>
   <div class="sub-title">Exterior</div>
   <div class="stats">{{range .Exterior}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}</div>
 </div>{{end}}
 
-{{define "overview_rest"}}<div class="box">
-  <div class="box-title">MEDIA PLAYING</div>
-  <div class="stats">{{range .Media}}<div class="stat"><div class="label">{{.Name}}{{if .Room}} · {{.Room}}{{end}}</div><div class="val">{{.Summary}}</div></div>
-  {{else}}<div class="pad dim">Nothing playing.</div>{{end}}</div>
-</div>
-<div class="box">
-  <div class="box-title">EV CHARGER</div>
-  <div class="stats">{{range .Chargers}}<div class="stat{{if eq .State "Offline"}} alert{{end}}"><div class="label">{{.Name}}</div><div class="val">{{.State}} · {{.Power}}</div>{{if .Session}}<div class="dim note">session {{.Session}}</div>{{end}}</div>
-  {{else}}<div class="pad dim">No EV charger.</div>{{end}}</div>
-</div>
-<div class="box">
-  <div class="box-title">MOTION</div>
-  <ul class="list">{{$b := .BuildingID}}
-  {{range .Floors}}<li><a href="/buildings/{{$b}}?floor={{.ID}}" class="row"><span class="dot dot-{{.Motion}}" role="img" aria-label="{{.MotionLabel}}" title="{{.MotionLabel}}"></span>{{.Name}}{{if .Exterior}} <span class="badge">exterior</span>{{end}}{{if .Active}} <span class="dim">· {{range $i, $n := .Active}}{{if $i}}, {{end}}{{$n}}{{end}}</span>{{end}}</a></li>
-  {{else}}<li class="pad dim">No floors.</li>{{end}}</ul>
+{{/* pinned_box is the PINNED box: a grid of tiles, one per pinned device. A tap
+does the obvious thing (toggle a light, play/pause a speaker) and a long press,
+or the ⋯ button, opens the device's full controls in a bottom sheet
+(pin_sheet). It is not part of overview_top/rest - a live re-render of those
+would reset things mid-use - so each tile is updated on its own by
+pin_tile_oob pushes (overview.go), and the box is swapped whole (outerHTML on
+#pinned) by the pin and move routes (pins.go). */}}
+{{define "pinned_box"}}<div class="box" id="pinned"{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>
+  <div class="box-title">PINNED</div>
+  {{if .Error}}<div class="pad err">{{.Error}}</div>{{end}}
+  {{if .Items}}<div class="ptiles">{{range .Items}}{{template "pin_tile" .Device}}{{end}}</div>
+  {{else}}<div class="pad dim">Nothing pinned. Use the ☆ next to a device in a room to pin it here.</div>{{end}}
 </div>{{end}}
 
-{{define "overview_oob"}}<div id="overview" hx-swap-oob="innerHTML">{{template "overview_top" .}}</div><div id="overview-rest" hx-swap-oob="innerHTML">{{template "overview_rest" .}}</div>{{end}}
+{{define "pin_tile"}}<div class="{{.TileClass}}" id="tile-{{domid .ID}}">{{template "pin_tile_inner" .}}</div>{{end}}
+{{define "pin_tile_oob"}}<div class="{{.TileClass}}" id="tile-{{domid .ID}}" hx-swap-oob="true">{{template "pin_tile_inner" .}}</div>{{end}}
+{{define "pin_tile_inner"}}{{$p := .TilePrimary}}{{if eq $p "toggle"}}<button type="button" class="ptile-main" id="tile-main-{{domid .ID}}" data-more="tile-more-{{domid .ID}}" aria-pressed="{{if .On}}true{{else}}false{{end}}" aria-label="{{.Name}}, {{.TileState}}" hx-post="{{.CommandHref}}" hx-vals='{"on": "{{if .On}}false{{else}}true{{end}}", "tile": "1"}' hx-target="#tile-{{domid .ID}}" hx-swap="outerHTML" hx-disabled-elt="this"><b>{{.Name}}</b><span>{{.TileState}}</span></button>
+{{else if eq $p "playback"}}<button type="button" class="ptile-main" id="tile-main-{{domid .ID}}" data-more="tile-more-{{domid .ID}}" aria-label="{{.Name}}, {{.TileState}}: {{if .IsPlaying}}pause{{else}}play{{end}}" hx-post="{{.CommandHref}}" hx-vals='{"playback": "{{if .IsPlaying}}pause{{else}}play{{end}}", "tile": "1"}' hx-target="#tile-{{domid .ID}}" hx-swap="outerHTML" hx-disabled-elt="this"><b>{{.Name}}</b><span>{{.TileState}}</span></button>
+{{else}}<button type="button" class="ptile-main" data-opens-overlay id="tile-more-{{domid .ID}}" aria-label="{{.Name}}, {{.TileState}}: open controls" hx-get="{{.SheetHref}}" hx-target="#popup-slot" hx-swap="innerHTML"><b>{{.Name}}</b><span>{{.TileState}}</span></button>
+{{end}}{{if $p}}<button type="button" class="ptile-more" data-opens-overlay id="tile-more-{{domid .ID}}" aria-label="Controls for {{.Name}}" hx-get="{{.SheetHref}}" hx-target="#popup-slot" hx-swap="innerHTML">⋯</button>{{end}}{{if .Error}}<span class="err ptile-err">{{.Error}}</span>{{end}}{{end}}
+
+{{/* pin_sheet is the bottom sheet for one pinned device: its normal controls
+(the shared device_row, so the garage door still asks for its PIN) and where
+it sits in the PINNED box. It opens in #popup-slot, so the shared overlay
+script closes it (✕, the backdrop, Escape) and returns focus. */}}
+{{define "pin_sheet"}}<div id="sheet" class="popup sheet-wrap" role="dialog" aria-modal="true" aria-label="{{.Device.Name}}">
+  <div class="sheet-backdrop" data-close-popup></div>
+  <div class="sheet">
+    <div class="title-bar sheet-head"><div><b>{{.Device.Name}}</b>{{if .Room}}<div class="dim">{{.Room}}</div>{{end}}</div><button class="action" data-close-popup aria-label="Close">✕</button></div>
+    <table class="devices"><tbody>{{template "device_row" .Device}}{{template "device_readings" .Device}}</tbody></table>
+    {{if .Pinned}}<div class="sheet-foot"><span class="dim">Position</span><span class="pin-move"><button class="action" {{if .First}}disabled{{end}} aria-label="Move {{.Device.Name}} earlier" hx-post="{{.Device.MoveHref .BuildingID}}" hx-vals='{"dir": "up"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this" data-sheet="{{.Device.SheetHref}}" hx-on::after-request="if (event.detail.successful) htmx.ajax('GET',this.dataset.sheet,{target:'#popup-slot',swap:'innerHTML'})">◀ Earlier</button><button class="action" {{if .Last}}disabled{{end}} aria-label="Move {{.Device.Name}} later" hx-post="{{.Device.MoveHref .BuildingID}}" hx-vals='{"dir": "down"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this" data-sheet="{{.Device.SheetHref}}" hx-on::after-request="if (event.detail.successful) htmx.ajax('GET',this.dataset.sheet,{target:'#popup-slot',swap:'innerHTML'})">Later ▶</button></span></div>{{end}}
+  </div>
+</div>{{end}}
+
+{{define "overview_oob"}}<div id="overview" hx-swap-oob="innerHTML">{{template "overview_top" .}}</div><div id="overview-rest" hx-swap-oob="innerHTML">{{template "overview_rest" .}}</div><div id="overview-more" hx-swap-oob="innerHTML">{{template "overview_more" .}}</div>{{end}}
 
 {{/* overview_trends is the TRENDS box's contents: loaded by htmx on page load
 and re-requested by the range buttons, never part of the SSE push. */}}
@@ -52,7 +91,7 @@ soon as htmx processes it. */}}
 
 {{define "motion_popup"}}<div id="motion-popup" class="popup" role="dialog" aria-modal="true" aria-label="Motion: {{.RoomName}}">
   <div class="popup-box">
-    <div class="box-title title-bar">MOTION · {{.RoomName}} <button class="action" data-close-popup aria-label="Close">[ X ]</button></div>
+    <div class="box-title title-bar">MOTION · {{.RoomName}} <button class="action" data-close-popup aria-label="Close">✕</button></div>
     <div class="popup-cams">{{range .Cameras}}<div class="popup-cam">
       <div class="pad dim">{{.Name}}</div>
       {{if .URL}}<video autoplay muted playsinline controls data-whep="{{.URL}}" data-ice="{{$.ICEServers}}"></video>

@@ -1,3 +1,16 @@
+{{/* camera_live is the overlay the Cameras tab opens for one camera: the motion
+popup's player, for a single camera. Closed by the shared [data-close-popup] handler. */}}
+{{define "camera_live"}}<div id="live-popup" class="popup" role="dialog" aria-modal="true" aria-label="{{.Name}}">
+  <div class="popup-box">
+    <div class="box-title title-bar">{{.Name}} <button class="action" data-close-popup aria-label="Close">✕</button></div>
+    <div class="popup-cams"><div class="popup-cam">
+      {{if .URL}}<video autoplay muted playsinline controls data-whep="{{.URL}}" data-ice="{{.ICEServers}}"></video>
+      <div class="cam-status pad dim">connecting…</div>{{else}}<div class="pad err">{{.Message}}</div>{{end}}
+    </div></div>
+    <script>document.querySelectorAll('#live-popup video').forEach(startWhep);</script>
+  </div>
+</div>{{end}}
+
 {{define "camera"}}<div class="box">
   <div class="box-title">{{.Name}}</div>
   {{if .URL}}
@@ -40,5 +53,5 @@
   {{else}}
   <div class="pad err">{{.Message}}</div>
   {{end}}
-  <div class="pad"><button class="action" hx-get="/rooms/{{.RoomID}}" hx-target="#detail" hx-swap="innerHTML">[ BACK ]</button></div>
+  <div class="pad"><button class="action" hx-get="/rooms/{{.RoomID}}" hx-target="#detail" hx-swap="innerHTML">Back</button></div>
 </div>{{end}}

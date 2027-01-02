@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	api2 "github.com/rmrobinson/house/api"
@@ -87,11 +88,16 @@ type deviceView struct {
 	Sparks     bool
 	SparksHref string
 	// ViewHref opens this camera's player. RowView is true when it's the
-	// room's only camera, so its own row carries the [ VIEW ] button; with
-	// several, the DEVICES header offers one [ VIEW ] that opens a picker.
+	// room's only camera, so its own row carries the View button; with
+	// several, the DEVICES header offers one View that opens a picker.
 	ViewHref string
 	RowView  bool
 	Error    string
+	// CanPin is true when the device has something to control (and isn't a
+	// camera, whose player needs the room page), so it gets a pin star;
+	// Pinned is whether it is currently pinned to the overview.
+	CanPin bool
+	Pinned bool
 }
 
 // doorPINForm is a garage-door control which asks for the PIN before it sends
@@ -109,9 +115,9 @@ type doorPINForm struct {
 func (dv deviceView) DoorPINForm() *doorPINForm {
 	switch {
 	case dv.CanOperateDoor && !dv.DoorOpen:
-		return &doorPINForm{Door: "open", Label: "OPEN", Aria: "open"}
+		return &doorPINForm{Door: "open", Label: "Open", Aria: "open"}
 	case dv.CanTriggerDoor:
-		return &doorPINForm{Door: "trigger", Label: "TRIGGER", Aria: "press opener button (position unknown)"}
+		return &doorPINForm{Door: "trigger", Label: "Trigger", Aria: "press opener button (position unknown)"}
 	}
 	return nil
 }
@@ -149,9 +155,11 @@ type floorPanelView struct {
 }
 
 type buildingPageData struct {
-	ID    string
-	Name  string
-	Panel floorPanelView
+	ID   string
+	Name string
+	// Trends is whether a metrics server is configured (the tab bar's Trends tab).
+	Trends bool
+	Panel  floorPanelView
 	// Room is preloaded when a room is requested directly (?room=) rather
 	// than via an htmx swap; nil otherwise.
 	Room *roomDetailView
@@ -274,6 +282,8 @@ func deviceToView(d *apiDevice.Device) deviceView {
 		}
 		dv.CurrentPreset = mode.GetState().GetCurrentMode()
 	}
+	dv.CanPin = !dv.IsCamera && (dv.CanToggle || dv.CanDim || dv.CanControlMedia || dv.CanControlVolume ||
+		dv.CanOperateDoor || dv.CanTriggerDoor || len(dv.Presets) > 0)
 	return dv
 }
 
@@ -308,7 +318,7 @@ func roomToDetail(r *api2.Room, sparks bool) roomDetailView {
 			dv.SparksHref = sparkHref(dv.ID)
 		}
 		if dv.IsCamera {
-			dv.ViewHref = "/rooms/" + rv.ID + "/camera/" + dv.ID
+			dv.ViewHref = "/rooms/" + url.PathEscape(rv.ID) + "/camera/" + url.PathEscape(dv.ID)
 			rv.Cameras = append(rv.Cameras, dv)
 		}
 		rv.Devices = append(rv.Devices, dv)
@@ -341,4 +351,113 @@ func sortRooms(rooms []*api2.Room) {
 			cmp.Compare(a.GetId(), b.GetId()),
 		)
 	})
+}
+
+// tabView is one entry of the bottom tab bar (a left rail on wide screens).
+type tabView struct {
+	Label  string
+	Href   string
+	Icon   string
+	Active bool
+}
+
+// tabBar is the primary navigation for a building: Home (the overview),
+// Rooms (floors and rooms), Cameras and, when a metrics server is configured,
+// Trends. active is "home", "rooms", "cameras" or "trends".
+func tabBar(buildingID, active string, trends bool) []tabView {
+	base := "/buildings/" + buildingID
+	tabs := []tabView{
+		{Label: "Home", Href: base + "/overview", Icon: "home", Active: active == "home"},
+		{Label: "Rooms", Href: base, Icon: "rooms", Active: active == "rooms"},
+		{Label: "Cameras", Href: base + "/cameras", Icon: "cameras", Active: active == "cameras"},
+	}
+	if trends {
+		tabs = append(tabs, tabView{Label: "Trends", Href: base + "/trends", Icon: "trends", Active: active == "trends"})
+	}
+	return tabs
+}
+
+// SheetHref is the URL of the device's bottom sheet.
+func (d deviceView) SheetHref() string { return "/devices/" + url.PathEscape(d.ID) + "/sheet" }
+
+// CommandHref is the URL a tile's buttons post commands to.
+func (d deviceView) CommandHref() string { return "/devices/" + url.PathEscape(d.ID) + "/commands" }
+
+// PinHref is the URL that pins or unpins the device.
+func (d deviceView) PinHref() string { return "/devices/" + url.PathEscape(d.ID) + "/pin" }
+
+// MoveHref is the URL that moves the device within the PINNED box.
+func (d deviceView) MoveHref(buildingID string) string {
+	return "/buildings/" + url.PathEscape(buildingID) + "/pins/" + url.PathEscape(d.ID) + "/move"
+}
+
+// TilePrimary is what tapping a pinned tile does: "toggle" (on/off), "playback"
+// (play/pause) or "" - a device whose safe one-tap action isn't obvious (a
+// door, a dimmer, a desk preset) opens its controls instead, and so does a
+// long press on any tile.
+func (d deviceView) TilePrimary() string {
+	switch {
+	case d.CanOperateDoor, d.CanTriggerDoor:
+		return ""
+	case d.Kind == "Thermostat":
+		// Its on/off switches the furnace off: too easy to do by a stray tap.
+		return ""
+	case d.CanToggle:
+		return "toggle"
+	case d.CanControlMedia:
+		return "playback"
+	}
+	return ""
+}
+
+// TileOn is whether the tile is drawn as active.
+func (d deviceView) TileOn() bool {
+	return (d.CanToggle && d.On) || d.IsPlaying || (d.CanOperateDoor && d.DoorOpen)
+}
+
+// TileClass is the tile's class list.
+func (d deviceView) TileClass() string {
+	if d.TileOn() {
+		return "ptile on"
+	}
+	return "ptile"
+}
+
+// TileState is the short line under a tile's name.
+func (d deviceView) TileState() string {
+	switch {
+	case !d.Online:
+		return "Offline"
+	case d.CanOperateDoor:
+		if d.DoorOpen {
+			return "Open"
+		}
+		return "Closed"
+	case d.CanTriggerDoor:
+		return "Position unknown"
+	case d.CanToggle:
+		if !d.On {
+			return "Off"
+		}
+		if d.CanDim {
+			return "On · " + strconv.Itoa(d.Level) + "%"
+		}
+		return "On"
+	case d.CanControlMedia || d.NowPlaying != "":
+		switch {
+		case d.IsPlaying && d.NowPlaying != "":
+			return "▶ " + d.NowPlaying
+		case d.IsPlaying:
+			return "▶ Playing"
+		}
+		return "Paused"
+	case d.CanDim:
+		return strconv.Itoa(d.Level) + "%"
+	}
+	for _, p := range d.Presets {
+		if p.Value == d.CurrentPreset {
+			return p.Label
+		}
+	}
+	return "Tap for controls"
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -348,22 +349,67 @@ func TestTrendsAreCachedForAMinute(t *testing.T) {
 	assert.Len(t, fm.requests(), n)
 }
 
-func TestOverviewPageHasTrendsBoxOnlyWithMetricsAndItIsNotPushed(t *testing.T) {
+func TestTrendsPageExistsOnlyWithMetricsAndOverviewIsNotPushedTrends(t *testing.T) {
 	s, _, _ := startTestServer(t)
-	assert.NotContains(t, get(s, "/buildings/b1/overview").Body.String(), `id="trends"`)
+	assert.Equal(t, http.StatusNotFound, get(s, "/buildings/b1/trends").Code, "no metrics server, no page")
+	assert.NotContains(t, get(s, "/buildings/b1/overview").Body.String(), "/trends", "and no tab")
 
 	withMetrics(t, s, time.Now())
-	page := get(s, "/buildings/b1/overview").Body.String()
+	page := get(s, "/buildings/b1/trends").Body.String()
 	assert.Contains(t, page, `id="trends"`)
 	assert.Contains(t, page, `hx-get="/buildings/b1/overview/trends"`)
 	assert.Contains(t, page, `hx-trigger="load"`)
-	// TRENDS sits between the two pushed regions.
-	top, trends, rest := strings.Index(page, `id="overview"`), strings.Index(page, `id="trends"`), strings.Index(page, `id="overview-rest"`)
-	assert.True(t, top < trends && trends < rest, "order: %d %d %d", top, trends, rest)
+	assert.Contains(t, page, `href="/buildings/b1/trends" aria-current="page"`, "the Trends tab is the current one")
+	assert.NotContains(t, get(s, "/buildings/b1/overview").Body.String(), `id="trends"`, "the charts moved off the overview")
 
 	var sb strings.Builder
 	require.NoError(t, fragments.ExecuteTemplate(&sb, "overview_oob", buildOverview(trendSnap(nil, nil))))
 	assert.Contains(t, sb.String(), `id="overview" hx-swap-oob`)
 	assert.Contains(t, sb.String(), `id="overview-rest" hx-swap-oob`)
+	assert.Contains(t, sb.String(), `id="overview-more" hx-swap-oob`)
 	assert.NotContains(t, sb.String(), "trends", "a live re-render must not touch the charts")
+}
+
+func TestTabBarMarksTheCurrentPage(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	withMetrics(t, s, time.Now())
+	for path, current := range map[string]string{
+		"/buildings/b1/overview": "/buildings/b1/overview",
+		"/buildings/b1":          "/buildings/b1",
+		"/buildings/b1/trends":   "/buildings/b1/trends",
+	} {
+		body := get(s, path).Body.String()
+		assert.Equal(t, 1, strings.Count(body, `aria-current="page"><svg`), path)
+		assert.Contains(t, body, `<a href="`+current+`" aria-current="page">`, path)
+		assert.Contains(t, body, `aria-label="Primary"`, path)
+	}
+}
+
+func TestTabBarOmitsTrendsWithoutMetricsAndRoomsStaysCurrentForARoom(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	for _, path := range []string{"/buildings/b1", "/buildings/b1/overview", "/buildings/b1?room=r1"} {
+		body := get(s, path).Body.String()
+		assert.NotContains(t, body, "/trends", path)
+		assert.Contains(t, body, ">Rooms</a>", path)
+	}
+	assert.Contains(t, get(s, "/buildings/b1?room=r1").Body.String(), `<a href="/buildings/b1" aria-current="page">`)
+	assert.NotContains(t, get(s, "/").Body.String(), `class="tabs"`, "the building picker has no tab bar")
+}
+
+func TestTrendsPageRangeButtonsTargetTheBox(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	withMetrics(t, s, time.Now())
+	frag := get(s, "/buildings/b1/overview/trends", "HX-Request", "true").Body.String()
+	assert.Contains(t, frag, `hx-target="#trends"`)
+	assert.Contains(t, get(s, "/buildings/b1/trends").Body.String(), `id="trends"`, "the element the buttons swap into")
+}
+
+func TestStatusBadgeIsHiddenUntilAStreamIsPresent(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	withMetrics(t, s, time.Now())
+	// The badge is in every page but hidden; the script reveals it only where an sse-connect element exists.
+	page := get(s, "/buildings/b1/trends").Body.String()
+	assert.Contains(t, page, `<div id="status" role="status" hidden>`)
+	assert.NotContains(t, page, `sse-connect="`)
+	assert.Contains(t, get(s, "/buildings/b1/overview").Body.String(), `sse-connect="`)
 }
