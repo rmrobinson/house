@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"go.uber.org/zap"
 
@@ -253,6 +255,11 @@ func buildOverview(snap houseSnapshot) overviewView {
 		}
 	}
 	v.Attention = attention(v.Tiles, v.StatusTiles, v.Interior, v.Exterior)
+	for _, c := range v.Chargers {
+		if c.State == "Offline" {
+			v.Attention = append(v.Attention, attentionView{Title: c.Name + ": Offline"})
+		}
+	}
 	v.Headline = headline(len(v.Attention))
 	v.Subline = subline(v.Tiles)
 	v.Glance = glance(v)
@@ -270,10 +277,13 @@ type attentionView struct {
 // say so up front instead of leaving them to be noticed among the readings.
 func attention(groups ...[]tileView) []attentionView {
 	var out []attentionView
+	seen := map[string]bool{}
 	for _, g := range groups {
 		for _, t := range g {
-			if t.Alert {
-				out = append(out, attentionView{Title: t.Label + ": " + t.Value, Note: t.Note})
+			title := t.Label + ": " + t.Value
+			if t.Alert && !seen[title] {
+				seen[title] = true
+				out = append(out, attentionView{Title: title, Note: t.Note})
 			}
 		}
 	}
@@ -291,17 +301,24 @@ func headline(n int) string {
 	}
 }
 
-// subline is the building's mode and occupancy, e.g. "Home mode · Occupied";
-// tiles are the HOUSE tiles, whose first two are Mode and House.
+// subline is the building's mode and occupancy, e.g. "Home mode · Occupied",
+// read from the HOUSE tiles by label.
 func subline(tiles []tileView) string {
+	val := func(label string) string {
+		for _, t := range tiles {
+			if t.Label == label && t.Value != "" && t.Value != "—" {
+				return t.Value
+			}
+		}
+		return ""
+	}
 	var parts []string
-	if len(tiles) > 1 {
-		if m := tiles[0].Value; m != "" && m != "—" {
-			parts = append(parts, strings.ToUpper(m[:1])+strings.ToLower(m[1:])+" mode")
-		}
-		if o := tiles[1].Value; o != "" && o != "—" {
-			parts = append(parts, o)
-		}
+	if m := val("Mode"); m != "" {
+		r, n := utf8.DecodeRuneInString(m)
+		parts = append(parts, string(unicode.ToUpper(r))+strings.ToLower(m[n:])+" mode")
+	}
+	if o := val("House"); o != "" {
+		parts = append(parts, o)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -310,7 +327,7 @@ func subline(tiles []tileView) string {
 func glance(v overviewView) []tileView {
 	inside := tileView{Label: "Inside", Value: "—"}
 	if len(v.Interior) > 0 {
-		inside.Value, inside.Alert = v.Interior[0].Value, v.Interior[0].Alert
+		inside.Value = v.Interior[0].Value
 	}
 	outside := tileView{Label: "Outside", Value: "—"}
 	// exteriorTiles leads with Temp when the weather server has a reading, and

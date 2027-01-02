@@ -1,7 +1,7 @@
 {{define "overview_top"}}<h2 class="headline{{if .Attention}} attn{{end}}">{{.Headline}}</h2>
 {{if .Subline}}<div class="subline dim">{{.Subline}}</div>{{end}}
 {{if .Attention}}<ul class="attention">{{range .Attention}}<li><b>{{.Title}}</b>{{if .Note}}<span>{{.Note}}</span>{{end}}</li>{{end}}</ul>{{end}}
-<div class="glance">{{range .Glance}}<div class="{{if .Alert}}alert{{end}}"><div class="val">{{.Value}}</div><div class="label">{{.Label}}{{if .Note}} · {{.Note}}{{end}}</div></div>{{end}}</div>{{end}}
+<div class="glance" aria-live="off">{{range .Glance}}<div class="{{if .Alert}}alert{{end}}"><div class="val">{{.Value}}</div><div class="label">{{.Label}}{{if .Note}} · {{.Note}}{{end}}</div></div>{{end}}</div>{{end}}
 
 {{/* overview_rest is the quiet middle of the front page: what's playing and an
 EV charger only while they are in use, then the floors. */}}

@@ -10,6 +10,7 @@ import (
 	api2 "github.com/rmrobinson/house/api"
 	apiDevice "github.com/rmrobinson/house/api/device"
 	apiTrait "github.com/rmrobinson/house/api/trait"
+	weatherv1 "github.com/rmrobinson/house/api/weather/v1"
 )
 
 func frontSnap(rooms []*api2.Room, devices ...*apiDevice.Device) houseSnapshot {
@@ -83,4 +84,46 @@ func TestOverviewHidesPlayingBoxWhenNothingPlays(t *testing.T) {
 	require.NoError(t, fragments.ExecuteTemplate(&sb, "overview_rest", buildOverview(frontSnap(nil))))
 	assert.NotContains(t, sb.String(), "Playing")
 	assert.NotContains(t, sb.String(), "Nothing playing")
+}
+
+func TestOverviewOfflineChargerNeedsYou(t *testing.T) {
+	c := frontCharger(0)
+	c.Address = &apiDevice.Device_Address{IsReachable: false}
+	ov := buildOverview(frontSnap(nil, c))
+
+	assert.Equal(t, "1 thing needs you", ov.Headline)
+	require.Len(t, ov.Attention, 1)
+	assert.Equal(t, "Wall Charger: Offline", ov.Attention[0].Title)
+}
+
+func TestOverviewAttentionIsNotDoubleCounted(t *testing.T) {
+	tile := tileView{Label: "Water", Value: "Detected", Alert: true}
+	got := attention([]tileView{tile}, []tileView{tile, {Label: "UPS", Value: "On battery", Alert: true}})
+	assert.Len(t, got, 2)
+}
+
+func TestSublineHandlesEdgeCases(t *testing.T) {
+	tiles := func(mode, occ string) []tileView {
+		return []tileView{{Label: "Mode", Value: mode}, {Label: "House", Value: occ}}
+	}
+	assert.Equal(t, "Home mode · Occupied", subline(tiles("HOME", "Occupied")))
+	assert.Equal(t, "Éco mode · Vacant", subline(tiles("ÉCO", "Vacant")), "a multi-byte first letter survives")
+	assert.Equal(t, "Vacant", subline(tiles("—", "Vacant")))
+	assert.Empty(t, subline(tiles("", "—")))
+	assert.Empty(t, subline(nil))
+}
+
+func TestOverviewOutsideGlanceUsesTheWeatherTemperature(t *testing.T) {
+	snap := frontSnap(nil)
+	snap.Weather = &weatherv1.WeatherReading{TempC: -3, FeelsLikeC: -8}
+	ov := buildOverview(snap)
+	assert.Equal(t, "-3.0°C", ov.Glance[1].Value)
+	assert.Equal(t, "feels like -8°C", ov.Glance[1].Note)
+}
+
+func TestLivePushLeavesTheFoldedSectionAlone(t *testing.T) {
+	var sb strings.Builder
+	require.NoError(t, fragments.ExecuteTemplate(&sb, "overview_oob", buildOverview(frontSnap(nil))))
+	assert.NotContains(t, sb.String(), "<details", "replacing the <details> would fold it shut")
+	assert.Contains(t, sb.String(), `id="overview-more" hx-swap-oob="innerHTML"`)
 }
