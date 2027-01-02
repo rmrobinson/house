@@ -39,21 +39,38 @@ pushed region, so a live re-render doesn't fold it shut). */}}
   <div class="stats">{{range .Exterior}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}</div>
 </div>{{end}}
 
-{{/* pinned_box is the PINNED box: the devices pinned to the overview, each with
-its normal controls (the shared device_row). Not part of overview_top/rest - a
-live re-render of those would reset a slider being dragged - so its rows are
-updated one at a time by device_row_oob pushes (overview.go), and it is swapped
-whole (outerHTML on #pinned) by the pin and move routes (pins.go). Each item is
-its own <tbody>: a header row with the room and the move arrows, then the
-device's row, so a command's response (which replaces only the device row) never
-loses them. The arrow buttons have ids so htmx can put focus back after a move. */}}
+{{/* pinned_box is the PINNED box: a grid of tiles, one per pinned device. A tap
+does the obvious thing (toggle a light, play/pause a speaker) and a long press,
+or the ⋯ button, opens the device's full controls in a bottom sheet
+(pin_sheet). It is not part of overview_top/rest - a live re-render of those
+would reset things mid-use - so each tile is updated on its own by
+pin_tile_oob pushes (overview.go), and the box is swapped whole (outerHTML on
+#pinned) by the pin and move routes (pins.go). */}}
 {{define "pinned_box"}}<div class="box" id="pinned"{{if .OOB}} hx-swap-oob="outerHTML"{{end}}>
   <div class="box-title">PINNED</div>
   {{if .Error}}<div class="pad err">{{.Error}}</div>{{end}}
-  {{if .Items}}<table class="devices">{{$b := .BuildingID}}{{range .Items}}<tbody class="pin-item">
-    <tr class="pin-head"><td colspan="2"><span class="dim">{{.Room}}</span><span class="pin-move"><button class="action" id="pin-up-{{domid .Device.ID}}" {{if .First}}disabled{{end}} aria-label="Move {{.Device.Name}} up" hx-post="/buildings/{{$b}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "up"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this">▲</button><button class="action" id="pin-down-{{domid .Device.ID}}" {{if .Last}}disabled{{end}} aria-label="Move {{.Device.Name}} down" hx-post="/buildings/{{$b}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "down"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this">▼</button></span></td></tr>
-    {{template "device_row" .Device}}{{template "device_readings" .Device}}</tbody>{{end}}</table>
+  {{if .Items}}<div class="ptiles">{{range .Items}}{{template "pin_tile" .Device}}{{end}}</div>
   {{else}}<div class="pad dim">Nothing pinned. Use the ☆ next to a device in a room to pin it here.</div>{{end}}
+</div>{{end}}
+
+{{define "pin_tile"}}<div class="{{.TileClass}}" id="tile-{{domid .ID}}">{{template "pin_tile_inner" .}}</div>{{end}}
+{{define "pin_tile_oob"}}<div class="{{.TileClass}}" id="tile-{{domid .ID}}" hx-swap-oob="true">{{template "pin_tile_inner" .}}</div>{{end}}
+{{define "pin_tile_inner"}}{{$p := .TilePrimary}}{{if eq $p "toggle"}}<button type="button" class="ptile-main" data-more="tile-more-{{domid .ID}}" aria-pressed="{{if .On}}true{{else}}false{{end}}" aria-label="{{.Name}}, {{.TileState}}" hx-post="/devices/{{.ID}}/commands" hx-vals='{"on": "{{if .On}}false{{else}}true{{end}}"}' hx-target="#tile-{{domid .ID}}" hx-swap="outerHTML" hx-disabled-elt="this"><b>{{.Name}}</b><span>{{.TileState}}</span></button>
+{{else if eq $p "playback"}}<button type="button" class="ptile-main" data-more="tile-more-{{domid .ID}}" aria-label="{{.Name}}, {{.TileState}}: {{if .IsPlaying}}pause{{else}}play{{end}}" hx-post="/devices/{{.ID}}/commands" hx-vals='{"playback": "{{if .IsPlaying}}pause{{else}}play{{end}}"}' hx-target="#tile-{{domid .ID}}" hx-swap="outerHTML" hx-disabled-elt="this"><b>{{.Name}}</b><span>{{.TileState}}</span></button>
+{{else}}<button type="button" class="ptile-main" data-opens-overlay id="tile-more-{{domid .ID}}" aria-label="{{.Name}}, {{.TileState}}: open controls" hx-get="/devices/{{.ID}}/sheet" hx-target="#popup-slot" hx-swap="innerHTML"><b>{{.Name}}</b><span>{{.TileState}}</span></button>
+{{end}}{{if $p}}<button type="button" class="ptile-more" data-opens-overlay id="tile-more-{{domid .ID}}" aria-label="Controls for {{.Name}}" hx-get="/devices/{{.ID}}/sheet" hx-target="#popup-slot" hx-swap="innerHTML">⋯</button>{{end}}{{if .Error}}<span class="err ptile-err">{{.Error}}</span>{{end}}{{end}}
+
+{{/* pin_sheet is the bottom sheet for one pinned device: its normal controls
+(the shared device_row, so the garage door still asks for its PIN) and where
+it sits in the PINNED box. It opens in #popup-slot, so the shared overlay
+script closes it (✕, the backdrop, Escape) and returns focus. */}}
+{{define "pin_sheet"}}<div id="sheet" class="popup sheet-wrap" role="dialog" aria-modal="true" aria-label="{{.Device.Name}}">
+  <div class="sheet-backdrop" data-close-popup></div>
+  <div class="sheet">
+    <div class="title-bar sheet-head"><div><b>{{.Device.Name}}</b>{{if .Room}}<div class="dim">{{.Room}}</div>{{end}}</div><button class="action" data-close-popup aria-label="Close">✕</button></div>
+    <table class="devices"><tbody>{{template "device_row" .Device}}{{template "device_readings" .Device}}</tbody></table>
+    {{if .Pinned}}<div class="sheet-foot"><span class="dim">Position</span><span class="pin-move"><button class="action" {{if .First}}disabled{{end}} aria-label="Move {{.Device.Name}} earlier" hx-post="/buildings/{{.BuildingID}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "up"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this" hx-on::after-request="htmx.ajax('GET','/devices/{{.Device.ID}}/sheet',{target:'#popup-slot',swap:'innerHTML'})">◀ Earlier</button><button class="action" {{if .Last}}disabled{{end}} aria-label="Move {{.Device.Name}} later" hx-post="/buildings/{{.BuildingID}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "down"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this" hx-on::after-request="htmx.ajax('GET','/devices/{{.Device.ID}}/sheet',{target:'#popup-slot',swap:'innerHTML'})">Later ▶</button></span></div>{{end}}
+  </div>
 </div>{{end}}
 
 {{define "overview_oob"}}<div id="overview" hx-swap-oob="innerHTML">{{template "overview_top" .}}</div><div id="overview-rest" hx-swap-oob="innerHTML">{{template "overview_rest" .}}</div><div id="overview-more" hx-swap-oob="innerHTML">{{template "overview_more" .}}</div>{{end}}

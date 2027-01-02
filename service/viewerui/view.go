@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"cmp"
 	"net/url"
 	"slices"
@@ -374,4 +375,72 @@ func tabBar(buildingID, active string, trends bool) []tabView {
 		tabs = append(tabs, tabView{Label: "Trends", Href: base + "/trends", Icon: "trends", Active: active == "trends"})
 	}
 	return tabs
+}
+
+// TilePrimary is what tapping a pinned tile does: "toggle" (on/off), "playback"
+// (play/pause) or "" - a device whose safe one-tap action isn't obvious (a
+// door, a dimmer, a desk preset) opens its controls instead, and so does a
+// long press on any tile.
+func (d deviceView) TilePrimary() string {
+	switch {
+	case d.CanOperateDoor, d.CanTriggerDoor:
+		return ""
+	case d.CanToggle:
+		return "toggle"
+	case d.CanControlMedia:
+		return "playback"
+	}
+	return ""
+}
+
+// TileOn is whether the tile is drawn as active.
+func (d deviceView) TileOn() bool {
+	return (d.CanToggle && d.On) || d.IsPlaying || (d.CanOperateDoor && d.DoorOpen)
+}
+
+// TileClass is the tile's class list.
+func (d deviceView) TileClass() string {
+	if d.TileOn() {
+		return "ptile on"
+	}
+	return "ptile"
+}
+
+// TileState is the short line under a tile's name.
+func (d deviceView) TileState() string {
+	switch {
+	case !d.Online:
+		return "Offline"
+	case d.CanOperateDoor:
+		if d.DoorOpen {
+			return "Open"
+		}
+		return "Closed"
+	case d.CanTriggerDoor:
+		return "Position unknown"
+	case d.CanToggle:
+		if !d.On {
+			return "Off"
+		}
+		if d.CanDim {
+			return "On · " + strconv.Itoa(d.Level) + "%"
+		}
+		return "On"
+	case d.CanControlMedia || d.NowPlaying != "":
+		switch {
+		case d.IsPlaying && d.NowPlaying != "":
+			return "▶ " + d.NowPlaying
+		case d.IsPlaying:
+			return "▶ Playing"
+		}
+		return "Paused"
+	case d.CanDim:
+		return strconv.Itoa(d.Level) + "%"
+	}
+	for _, p := range d.Presets {
+		if p.Value == d.CurrentPreset {
+			return p.Label
+		}
+	}
+	return "Tap for controls"
 }

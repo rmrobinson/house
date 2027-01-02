@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -356,7 +357,7 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		s.renderDeviceRow(w, r, id, err)
 		return
 	}
-	s.renderFragment(w, "device_row", s.viewOf(d))
+	s.renderDevice(w, r, s.viewOf(d))
 }
 
 // renderDeviceRow re-renders id's row from current state with err inline, so
@@ -370,5 +371,15 @@ func (s *Server) renderDeviceRow(w http.ResponseWriter, r *http.Request, id stri
 	}
 	dv := s.viewOf(cur)
 	dv.Error = houseview.Message(err)
+	s.renderDevice(w, r, dv)
+}
+
+// renderDevice answers a command with the piece of page that asked: a pinned
+// tile when htmx says its target was one, the device's row otherwise.
+func (s *Server) renderDevice(w http.ResponseWriter, r *http.Request, dv deviceView) {
+	if strings.HasPrefix(r.Header.Get("HX-Target"), "tile-") {
+		s.renderFragment(w, "pin_tile", dv)
+		return
+	}
 	s.renderFragment(w, "device_row", dv)
 }

@@ -64,6 +64,25 @@
   .cam-name small { display: block; font-weight: 400; font-size: 0.75rem; color: #c4d0c8; }
   .cam-live { position: absolute; top: 0.5rem; right: 0.6rem; font-size: 0.7rem; padding: 0.05rem 0.5rem; border-radius: 99px; background: rgba(0, 0, 0, 0.55); }
   .cams-note { font-size: 0.8rem; }
+  .ptiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.6rem; padding: 0.25rem 0.75rem 0.85rem; }
+  .ptile { position: relative; border-radius: 16px; background: var(--surface2); }
+  .ptile.on { background: var(--on); }
+  .ptile-main { display: flex; flex-direction: column; justify-content: space-between; width: 100%; min-height: 4.9rem; padding: 0.75rem 2.4rem 0.75rem 0.9rem; border: none; border-radius: 16px; background: none; color: var(--fg); text-align: left; cursor: pointer; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  .ptile-main b { font-weight: 600; overflow-wrap: anywhere; }
+  .ptile-main span { font-size: 0.82rem; color: var(--dim); }
+  .ptile.on .ptile-main span { color: #8fe8b2; }
+  .ptile-main:disabled { opacity: 0.6; }
+  .ptile-more { position: absolute; top: 0.2rem; right: 0.2rem; width: 2.5rem; height: 2.5rem; border: none; border-radius: 50%; background: none; color: var(--dim); font-size: 1.25rem; line-height: 1; cursor: pointer; }
+  .ptile-more:hover { color: var(--fg); }
+  .ptile-err { display: block; padding: 0 0.9rem 0.6rem; }
+  .sheet-wrap { align-items: flex-end; padding: 0; z-index: 12; }
+  .sheet-backdrop { position: absolute; inset: 0; }
+  .sheet { position: relative; width: min(36rem, 100%); max-height: 85vh; overflow-y: auto; background: var(--surface); border-radius: 22px 22px 0 0; padding: 0.4rem 0 calc(0.75rem + env(safe-area-inset-bottom, 0px)); }
+  .sheet::before { content: ""; display: block; width: 2.5rem; height: 4px; margin: 0.3rem auto 0.5rem; border-radius: 9px; background: #3a443f; }
+  .sheet-head { padding: 0.25rem 1rem 0.5rem; font-size: 1.15rem; }
+  .sheet-head .dim { font-size: 0.8rem; }
+  .sheet-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 1rem 0; border-top: 1px solid var(--line); }
+  .sheet-foot .pin-move { display: inline-flex; gap: 0.4rem; }
   .box { background: var(--surface); border-radius: var(--r); margin-bottom: 0.9rem; overflow: hidden; }
   .box-title { padding: 0.75rem 1rem 0.35rem; color: var(--dim); letter-spacing: 0.08em; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; }
   .cols { display: grid; grid-template-columns: minmax(14rem, 18rem) 1fr; gap: 1rem; margin-bottom: 1rem; }
@@ -128,9 +147,6 @@
   tr.readings td { padding: 0 1rem 0.6rem; font-size: 0.78rem; color: var(--dim); }
   html:not(.hide-readings) table.devices tr:has(+ tr.readings:not([hidden])) td { border-bottom: none; }
   tr.readings[hidden], html.hide-readings tr.readings { display: none; }
-  table.devices tr.pin-head td { padding-bottom: 0; font-size: 0.78rem; border-bottom: none; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
-  tr.pin-head .pin-move { display: inline-flex; gap: 0.3rem; }
-  tbody.pin-item + tbody.pin-item { border-top: 1px solid var(--line); }
   tr.sparks td { padding: 0 1rem 0.6rem; font-size: 0.78rem; }
   html:not(.hide-readings) table.devices tr.readings:not([hidden]):has(+ tr.sparks) td { border-bottom: none; }
   html.hide-readings tr.sparks { display: none; }
@@ -438,8 +454,36 @@ document.addEventListener('visibilitychange', function () {
   hiddenAt = 0;
 });
 
-// Camera overlay (the motion popup, and a camera opened from the Cameras tab).
-var popupOpener = null; // the tile that opened the overlay, so focus can go back to it
+// Pinned tiles: a long press opens the controls (the same as the ⋯ button), and the
+// tap that would follow it is swallowed so it doesn't also toggle the device.
+var pressTimer = null, pressFired = false;
+document.addEventListener('pointerdown', function (e) {
+  var b = e.target.closest && e.target.closest('.ptile-main[data-more]');
+  pressFired = false;
+  clearTimeout(pressTimer);
+  if (!b) return;
+  pressTimer = setTimeout(function () {
+    var more = document.getElementById(b.dataset.more);
+    if (more) { pressFired = true; more.click(); }
+  }, 500);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) {
+  document.addEventListener(ev, function () { clearTimeout(pressTimer); }, true);
+});
+document.addEventListener('click', function (e) {
+  if (pressFired && e.target.closest && e.target.closest('.ptile-main')) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  pressFired = false;
+}, true);
+document.addEventListener('contextmenu', function (e) {
+  if (e.target.closest && e.target.closest('.ptile-main')) e.preventDefault();
+});
+
+// Camera overlay (the motion popup, a camera opened from the Cameras tab, and a
+// pinned device's bottom sheet).
+var popupOpener = null; // {el, id} of what opened the overlay, so focus can go back to it
 function closePopup() {
   var slot = document.getElementById('popup-slot');
   if (!slot) return;
@@ -447,17 +491,19 @@ function closePopup() {
   slot.querySelectorAll('video').forEach(function (v) { if (v.closeStream) v.closeStream(); });
   var had = slot.firstChild !== null;
   slot.replaceChildren();
-  if (had && popupOpener && popupOpener.isConnected) popupOpener.focus();
+  // A pinned tile is re-drawn by live pushes, so find its opener again by id.
+  var back = popupOpener && ((popupOpener.id && document.getElementById(popupOpener.id)) || (popupOpener.el.isConnected && popupOpener.el));
+  if (had && back) back.focus();
   popupOpener = null;
 }
 // An overlay the user asked for (a tapped camera tile) takes focus, and Tab
 // stays inside it; the motion popup opens by itself and never steals focus.
 document.addEventListener('htmx:afterSwap', function (e) {
   var from = e.detail.requestConfig && e.detail.requestConfig.elt;
-  if (!from || !from.matches || !from.matches('button.cam')) return;
+  if (!from || !from.matches || !from.matches('button.cam, [data-opens-overlay]')) return;
   var close = document.querySelector('#popup-slot [data-close-popup]');
   if (!close) return;
-  popupOpener = from;
+  popupOpener = {el: from, id: from.id};
   close.focus();
 });
 document.addEventListener('keydown', function (e) {

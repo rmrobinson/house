@@ -604,10 +604,10 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			schedule()
-			// A pinned device's row is live too: pushed by itself (the
+			// A pinned device's tile is live too: pushed by itself (the
 			// PINNED box isn't part of the debounced re-render), so a
-			// toggle made elsewhere shows up without touching a slider
-			// the viewer is dragging on another row.
+			// toggle made elsewhere shows up at once. An open bottom sheet
+			// is not pushed to: its own commands answer with the new row.
 			if u.GetAction() != api2.Update_REMOVED && s.pins.Has(d.GetId()) {
 				// No row on this page to update (it was hidden at load, or was
 				// pinned since): redraw the whole box instead.
@@ -617,8 +617,7 @@ func (s *Server) handleOverviewEvents(w http.ResponseWriter, r *http.Request) {
 					}
 					continue
 				}
-				dv := s.viewOf(d)
-				if !s.writeFragments(w, "device_row_oob", dv) || !s.writeFragments(w, "device_readings_oob", dv) {
+				if !s.writeFragments(w, "pin_tile_oob", s.viewOf(d)) {
 					return
 				}
 				flusher.Flush()

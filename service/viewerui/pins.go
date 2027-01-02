@@ -12,14 +12,15 @@ import (
 	apiDevice "github.com/rmrobinson/house/api/device"
 )
 
-// Pinned devices: a short, ordered list of devices shown in a PINNED box at
-// the top of the overview, each with its normal controls, so the ones used
-// every day don't need a trip through floor -> room. The list lives in a
+// Pinned devices: a short, ordered list of devices shown as tiles in a PINNED
+// box on the overview (a tap does the obvious thing, a long press opens the
+// full controls in a bottom sheet), so the ones used every day don't need a
+// trip through floor -> room. The list lives in a
 // pinStore (pinstore.go), persisted in viewerui.yaml.
 
 const pinSaveFailed = "Could not save that change - pins were left as they were."
 
-// pinnedItem is one row of the PINNED box.
+// pinnedItem is one tile of the PINNED box.
 type pinnedItem struct {
 	Device deviceView
 	// Room is the name of the room the device is linked to, so "Lamp" is not
@@ -225,4 +226,43 @@ func pinnedShown(pv pinnedView) map[string]bool {
 		out[it.Device.ID] = true
 	}
 	return out
+}
+
+// sheetView is a pinned device's bottom sheet.
+type sheetView struct {
+	Device     deviceView
+	BuildingID string
+	Room       string
+	// Pinned is false when the device was unpinned since the tile was drawn;
+	// the sheet still works but has no position controls.
+	Pinned      bool
+	First, Last bool
+}
+
+// handleSheet answers a tile's long press or its ⋯ button with the device's
+// controls. Like the pin routes it learns the building from the overview page
+// that asked (HX-Current-URL), which only chooses what to show.
+func (s *Server) handleSheet(w http.ResponseWriter, r *http.Request) {
+	buildingID, ok := overviewBuilding(r)
+	if !ok {
+		http.Error(w, "controls open from the overview", http.StatusBadRequest)
+		return
+	}
+	d, err := s.bridge.GetDevice(r.Context(), &api2.GetDeviceRequest{Id: r.PathValue("id")})
+	if err != nil {
+		s.httpError(w, r, err)
+		return
+	}
+	snap, err := s.loadSnapshot(r.Context(), buildingID)
+	if err != nil {
+		s.httpError(w, r, err)
+		return
+	}
+	sv := sheetView{Device: s.viewOf(d), BuildingID: buildingID}
+	for _, it := range buildPinned(snap).Items {
+		if it.Device.ID == d.GetId() {
+			sv.Pinned, sv.Room, sv.First, sv.Last = true, it.Room, it.First, it.Last
+		}
+	}
+	s.renderFragment(w, "pin_sheet", sv)
 }

@@ -136,6 +136,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /rooms/{id}/camera/{device_id}/whep", s.handleWHEP)
 	mux.HandleFunc("GET /devices/{id}/sparklines", s.handleSparklines)
 	mux.HandleFunc("POST /devices/{id}/commands", s.handleDeviceCommand)
+	mux.HandleFunc("GET /devices/{id}/sheet", s.handleSheet)
 	mux.HandleFunc("POST /devices/{id}/pin", s.handlePin)
 	mux.HandleFunc("POST /buildings/{id}/pins/{device_id}/move", s.handlePinMove)
 	return protect(mux)
