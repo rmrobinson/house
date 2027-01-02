@@ -7,7 +7,7 @@
 EV charger only while they are in use, then the rooms by floor. */}}
 {{define "overview_rest"}}{{if .Media}}<div class="box">
   <div class="box-title">Playing</div>
-  <div class="stats">{{range .Media}}<div class="stat"><div class="label">{{.Name}}{{if .Room}} · {{.Room}}{{end}}</div><div class="val">{{.Summary}}</div></div>{{end}}</div>
+  <div class="stats media">{{range .Media}}<div class="stat"><div class="label">{{.Name}}{{if .Room}} · {{.Room}}{{end}}</div><div class="val">{{.Summary}}</div></div>{{end}}</div>
 </div>{{end}}
 {{if .ChargingNow}}<div class="box">
   <div class="box-title">EV charging</div>

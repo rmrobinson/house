@@ -119,6 +119,9 @@ func TestTilesTapActionByDeviceKind(t *testing.T) {
 	assert.Equal(t, "playback", sp.TilePrimary())
 	assert.Contains(t, sp.TileState(), "▶")
 	assert.Equal(t, "", door.TilePrimary(), "a door never opens with one tap")
+	thermo := lampOn
+	thermo.Kind = "Thermostat"
+	assert.Equal(t, "", thermo.TilePrimary(), "a tap must not switch the furnace off")
 	assert.Equal(t, "Closed", door.TileState())
 	assert.Equal(t, "ptile", door.TileClass())
 	assert.Equal(t, "ptile on", deviceToView(garageDoor(apiTrait.OpenClose_POSITION_OPEN, true)).TileClass())

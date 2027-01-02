@@ -399,6 +399,9 @@ func (d deviceView) TilePrimary() string {
 	switch {
 	case d.CanOperateDoor, d.CanTriggerDoor:
 		return ""
+	case d.Kind == "Thermostat":
+		// Its on/off switches the furnace off: too easy to do by a stray tap.
+		return ""
 	case d.CanToggle:
 		return "toggle"
 	case d.CanControlMedia:
