@@ -1,5 +1,5 @@
 {{define "content"}}
-<h1>{{.Name}} <a class="dim" href="/buildings/{{.ID}}">[ FLOORS &amp; ROOMS ]</a></h1>
+<h1>{{.Name}} <a class="dim" href="/buildings/{{.ID}}">Floors &amp; rooms</a></h1>
 {{/* Live updates arrive as hx-swap-oob fragments (overview.go's
 handleOverviewEvents): the #overview and #overview-rest bodies (TRENDS sits between them and is not pushed), the exterior-activity flag
 the popup's auto-close reads, and the camera popup itself. */}}
@@ -13,7 +13,7 @@ the popup's auto-close reads, and the camera popup itself. */}}
 <script>
 // Motion popup. The server drops a new #popup-slot (which fetches the cameras)
 // when motion starts in an exterior room. It stays while motion continues and
-// closes itself 30s after the last exterior room goes quiet; [ X ] closes it now.
+// closes itself 30s after the last exterior room goes quiet; ✕ closes it now.
 function closePopup() {
   var slot = document.getElementById('popup-slot');
   if (slot) slot.replaceChildren();

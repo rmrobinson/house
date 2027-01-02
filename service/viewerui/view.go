@@ -87,8 +87,8 @@ type deviceView struct {
 	Sparks     bool
 	SparksHref string
 	// ViewHref opens this camera's player. RowView is true when it's the
-	// room's only camera, so its own row carries the [ VIEW ] button; with
-	// several, the DEVICES header offers one [ VIEW ] that opens a picker.
+	// room's only camera, so its own row carries the View button; with
+	// several, the DEVICES header offers one View that opens a picker.
 	ViewHref string
 	RowView  bool
 	Error    string
@@ -114,9 +114,9 @@ type doorPINForm struct {
 func (dv deviceView) DoorPINForm() *doorPINForm {
 	switch {
 	case dv.CanOperateDoor && !dv.DoorOpen:
-		return &doorPINForm{Door: "open", Label: "OPEN", Aria: "open"}
+		return &doorPINForm{Door: "open", Label: "Open", Aria: "open"}
 	case dv.CanTriggerDoor:
-		return &doorPINForm{Door: "trigger", Label: "TRIGGER", Aria: "press opener button (position unknown)"}
+		return &doorPINForm{Door: "trigger", Label: "Trigger", Aria: "press opener button (position unknown)"}
 	}
 	return nil
 }

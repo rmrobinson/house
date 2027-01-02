@@ -47,9 +47,9 @@ loses them. The arrow buttons have ids so htmx can put focus back after a move. 
   <div class="box-title">PINNED</div>
   {{if .Error}}<div class="pad err">{{.Error}}</div>{{end}}
   {{if .Items}}<table class="devices">{{$b := .BuildingID}}{{range .Items}}<tbody class="pin-item">
-    <tr class="pin-head"><td colspan="2"><span class="dim">{{.Room}}</span><span class="pin-move"><button class="action" id="pin-up-{{domid .Device.ID}}" {{if .First}}disabled{{end}} aria-label="Move {{.Device.Name}} up" hx-post="/buildings/{{$b}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "up"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this">[ ▲ ]</button><button class="action" id="pin-down-{{domid .Device.ID}}" {{if .Last}}disabled{{end}} aria-label="Move {{.Device.Name}} down" hx-post="/buildings/{{$b}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "down"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this">[ ▼ ]</button></span></td></tr>
+    <tr class="pin-head"><td colspan="2"><span class="dim">{{.Room}}</span><span class="pin-move"><button class="action" id="pin-up-{{domid .Device.ID}}" {{if .First}}disabled{{end}} aria-label="Move {{.Device.Name}} up" hx-post="/buildings/{{$b}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "up"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this">▲</button><button class="action" id="pin-down-{{domid .Device.ID}}" {{if .Last}}disabled{{end}} aria-label="Move {{.Device.Name}} down" hx-post="/buildings/{{$b}}/pins/{{.Device.ID}}/move" hx-vals='{"dir": "down"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this">▼</button></span></td></tr>
     {{template "device_row" .Device}}{{template "device_readings" .Device}}</tbody>{{end}}</table>
-  {{else}}<div class="pad dim">Nothing pinned. Use the [ ☆ ] next to a device in a room to pin it here.</div>{{end}}
+  {{else}}<div class="pad dim">Nothing pinned. Use the ☆ next to a device in a room to pin it here.</div>{{end}}
 </div>{{end}}
 
 {{define "overview_oob"}}<div id="overview" hx-swap-oob="innerHTML">{{template "overview_top" .}}</div><div id="overview-rest" hx-swap-oob="innerHTML">{{template "overview_rest" .}}</div>{{end}}
@@ -69,7 +69,7 @@ soon as htmx processes it. */}}
 
 {{define "motion_popup"}}<div id="motion-popup" class="popup" role="dialog" aria-modal="true" aria-label="Motion: {{.RoomName}}">
   <div class="popup-box">
-    <div class="box-title title-bar">MOTION · {{.RoomName}} <button class="action" data-close-popup aria-label="Close">[ X ]</button></div>
+    <div class="box-title title-bar">MOTION · {{.RoomName}} <button class="action" data-close-popup aria-label="Close">✕</button></div>
     <div class="popup-cams">{{range .Cameras}}<div class="popup-cam">
       <div class="pad dim">{{.Name}}</div>
       {{if .URL}}<video autoplay muted playsinline controls data-whep="{{.URL}}" data-ice="{{$.ICEServers}}"></video>

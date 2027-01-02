@@ -273,7 +273,7 @@ func TestPinnedCommandResponseKeepsTheRowAndItsHeaderInThePage(t *testing.T) {
 	// arrows live in a separate header row, so they survive.
 	rec := postFrom(s, "/devices/lamp/commands", "on=true", fromOverview)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "[ ON ]")
+	assert.Contains(t, rec.Body.String(), ">On<")
 	assert.Contains(t, rec.Body.String(), `aria-label="Unpin Lamp"`, "still shows as pinned")
 	assert.NotContains(t, rec.Body.String(), "pin-head")
 }

@@ -6,7 +6,7 @@
 // directly.
 //
 // Bump CACHE if /offline or its icon changes.
-const CACHE = 'house-shell-v1';
+const CACHE = 'house-shell-v2';
 const SHELL = ['/offline', '/static/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

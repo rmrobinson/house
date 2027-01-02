@@ -1,7 +1,7 @@
 # viewerui
 
 Server-rendered house dashboard (vertical slice): floors → rooms → a room's
-live properties, linked devices with `[ ON ]`/`[ OFF ]` toggles, and one
+live properties, linked devices with On/Off switches, and one
 camera's WHEP stream. Same architecture as `../adminui` - `html/template` +
 htmx, no JS SPA, no grpc-web - and it shares that UI's building blocks via
 `../lib` (`hub`, `houseview`, `htmxutil`, `webassets`) rather than copying
@@ -43,7 +43,7 @@ as `adminui.tls.*`.
   adminui's floor form or `housecli -exterior`), not inferred from names. Motion
   starting (room occupied false -> true) in any room of an exterior floor
   opens the camera overlay on the overview. It stays while any exterior room
-  has motion and closes 30s after the last one goes quiet; `[ X ]` closes it.
+  has motion and closes 30s after the last one goes quiet; the close button (✕) closes it.
   It only fires while the overview page is open.
 - **Deploy order.** `UpdateFloor` replaces a floor wholesale, so an adminui
   built before `Floor.exterior` existed will silently clear the flag when
@@ -72,8 +72,8 @@ as `adminui.tls.*`.
 
 The overview opens with a PINNED box: the devices you use every day, each with
 its normal controls (toggle, dimmer, media, presets, garage door), so they don't
-need a trip through floor -> room. Tap `[ ☆ ]` beside a device in any room to
-pin it, `[ ★ ]` to unpin, and use `[ ▲ ]` / `[ ▼ ]` above a pinned device to
+need a trip through floor -> room. Tap ☆ beside a device in any room to
+pin it, ★ to unpin, and use ▲ / ▼ above a pinned device to
 reorder (no drag and drop: it doesn't work well on a phone).
 
 - **Shared, and stored here.** There is no user identity, so the list is
@@ -171,10 +171,10 @@ sensor), house power, and one power chart per EV charger, with the same 24h / 7d
 
 ## Garage door PIN
 
-The viewer asks for a shared PIN before it opens the garage door: the `[ OPEN ]`
-button, and the `[ TRIGGER ]` button shown while the door's position is
-unknown (TRIGGER presses the opener's button whatever the door is doing, so it
-can open it too). `[ CLOSE ]` never asks.
+The viewer asks for a shared PIN before it opens the garage door: the `Open`
+button, and the `Trigger` button shown while the door's position is
+unknown (`Trigger` presses the opener's button whatever the door is doing, so it
+can open it too). `Close` never asks.
 
 - **Config.** `viewerui.door_pin_hash` is a bcrypt hash, never the PIN
   (`htpasswd -bnBC 10 "" 1234 | tr -d ':\n'`); put it in the sibling secrets
