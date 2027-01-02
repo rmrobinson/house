@@ -1,7 +1,7 @@
 # viewerui
 
 Server-rendered house dashboard (vertical slice): floors → rooms → a room's
-live properties, linked devices with `[ ON ]`/`[ OFF ]` toggles, and one
+live properties, linked devices with On/Off switches, and one
 camera's WHEP stream. Same architecture as `../adminui` - `html/template` +
 htmx, no JS SPA, no grpc-web - and it shares that UI's building blocks via
 `../lib` (`hub`, `houseview`, `htmxutil`, `webassets`) rather than copying
@@ -23,7 +23,7 @@ as `adminui.tls.*`.
 | Route | Behavior |
 |---|---|
 | `GET /` | Redirects to the building's overview if there's exactly one, else lists them |
-| `GET /buildings/{id}/overview` | Landing page: house tiles (mode, occupancy, total power, indoor/outdoor temp, leaks), every thermostat's setpoint, per-floor motion |
+| `GET /buildings/{id}/overview` | Landing page: a headline ("All quiet" or "N things need you", with each alert listed, an offline EV charger included; a polite live region, so a screen reader announces a new one), an inside / outside / power strip, PINNED devices, what's playing and any EV charger that is charging, and the rooms grouped by floor (each with a motion dot, its temperature and how many lights are on; a room opens its own page, a floor heading opens the floor). House, status and climate (with each thermostat's setpoint) are in a folded "Climate & status" section |
 | `GET /buildings/{id}/overview/events` | SSE for the overview: debounced re-render of the body, plus the exterior-motion camera popup |
 | `GET /rooms/{id}/popup` | Camera overlay for a room (every linked camera); 204 if it has none |
 | `GET /buildings/{id}` | Floor list + room list for the first floor (`?floor=`, `?room=` preselect) |
@@ -32,10 +32,52 @@ as `adminui.tls.*`.
 | `GET /rooms/{id}/camera/{device_id}` | `<video>` + inline WHEP negotiation against `Camera.media_stream.state.url` |
 | `POST /devices/{id}/commands` | `on=true\|false` (OnOff) or `brightness=0-100` (BrightnessAbsolute, the dimmer slider) → `ExecuteCommand` → swaps the device row. Requires the `HX-Request` header (CSRF guard); other values are a 400 |
 | `POST /devices/{id}/pin` | `pinned=true\|false`: pin or unpin a device on the overview. Only devices with something to control can be pinned (not cameras). Answers with the device's row from a room page, or the whole PINNED box when made from the overview. Requires `HX-Request` |
+| `GET /devices/{id}/sheet` | A pinned device's bottom sheet (its row, room and position buttons). Needs the overview as `HX-Current-URL`, else 400 |
 | `POST /buildings/{id}/pins/{device_id}/move` | `dir=up\|down`: move a pinned device one place; answers with the whole PINNED box. 404 if the device isn't pinned, 400 for another `dir`. Requires `HX-Request` |
 | `GET /devices/{id}/sparklines` | Charts for the device's numeric readings over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
-| `GET /buildings/{id}/overview/trends` | The overview's TRENDS box: whole-house charts over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
+| `GET /buildings/{id}/trends` | The Trends tab: the whole-house charts on a page of their own; 404 unless `metrics_addr` is set |
+| `GET /buildings/{id}/cameras` | The Cameras tab: a tile per camera linked to a room, with a still picture that refreshes every 30s; motion rooms first |
+| `GET /devices/{id}/still` | One picture from a camera's StillImage trait (`BridgeService.GetStillImage`), `?h=` pixels tall (default 360, at most 1080). 404 for a device that isn't a camera with a still trait, 502 if the bridge returns a non-image type or more than 2 MiB |
+| `GET /rooms/{id}/camera/{device_id}/live` | The overlay the Cameras tab opens: one camera's WHEP player (same relay as the motion popup); 404 unless the camera is linked to the room |
+| `GET /buildings/{id}/overview/trends` | The TRENDS box's charts (the Trends page loads it): whole-house charts over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
 | `GET /buildings/{id}/events` | SSE: `HouseService.StreamHouseUpdates` (occupancy dots, open room's grid, event log) + `BridgeService.StreamUpdates` (device rows) |
+
+## Navigation
+
+Every full page (not the building picker, and not the htmx fragments such as the camera view or popup) carries a tab bar: Home (the overview),
+Rooms (floors and rooms), Cameras and, when `metrics_addr` is set, Trends. It is a bar
+along the bottom of a phone and a left rail from 700px up. The tab bar is the only
+way between Home and Rooms: the old "Floors & rooms" / "Overview" header links are gone.
+
+## Cameras
+
+The Cameras tab lists every camera linked to a room. Each tile shows a still
+picture and opens a live player when tapped.
+
+- **Stills, not streams.** Tiles are pictures from `GetStillImage` (a camera
+  with the `StillImage` trait; today the Frigate bridge implements it), so the
+  page never holds many live WebRTC sessions open at once. Pictures reload every
+  30s while the page is visible, each loaded off screen first so a tile doesn't
+  flash empty. A camera with no still trait shows a name-only tile, and a
+  picture that fails to load is hidden.
+- **Live.** A tap fetches the single-camera overlay into the page's
+  `#popup-slot` and plays through the same same-origin WHEP relay as the motion
+  popup. A camera that reports no usable stream has a disabled tile.
+- **Motion first.** A camera whose room reports occupied (the signal behind the
+  floor motion dots) sorts first and is outlined, then cameras by room and name.
+  The order is set when the page loads.
+- **Only linked cameras.** A camera not linked to a room isn't listed: its
+  stream is relayed through its room. A camera linked to two rooms is listed once.
+- **Still types and size.** The bridge names the picture's MIME type, so only
+  jpeg, png, webp and gif are relayed (parameters and case are ignored);
+  anything else, or a picture over 2 MiB, is a 502 and is logged with the device
+  id. The route only serves a device that is a camera with the still trait.
+- **Load on the bridge.** Each open Cameras tab asks for every tile's picture
+  every 30s, with no server-side cache shared between tabs: a wall of tablets
+  multiplies the captures. Responses are `private, max-age=15`, so a tile's
+  off-screen preload and the swap that follows are one fetch.
+- **Overlay focus.** A tapped tile's overlay takes focus and keeps Tab inside
+  it; closing (✕, Escape) stops the stream and returns focus to the tile.
 
 ## Overview and exterior-motion popup
 
@@ -43,7 +85,7 @@ as `adminui.tls.*`.
   adminui's floor form or `housecli -exterior`), not inferred from names. Motion
   starting (room occupied false -> true) in any room of an exterior floor
   opens the camera overlay on the overview. It stays while any exterior room
-  has motion and closes 30s after the last one goes quiet; `[ X ]` closes it.
+  has motion and closes 30s after the last one goes quiet; the close button (✕) closes it.
   It only fires while the overview page is open.
 - **Deploy order.** `UpdateFloor` replaces a floor wholesale, so an adminui
   built before `Floor.exterior` existed will silently clear the flag when
@@ -70,11 +112,22 @@ as `adminui.tls.*`.
 
 ## Pinned devices
 
-The overview opens with a PINNED box: the devices you use every day, each with
-its normal controls (toggle, dimmer, media, presets, garage door), so they don't
-need a trip through floor -> room. Tap `[ ☆ ]` beside a device in any room to
-pin it, `[ ★ ]` to unpin, and use `[ ▲ ]` / `[ ▼ ]` above a pinned device to
-reorder (no drag and drop: it doesn't work well on a phone).
+The overview shows a PINNED box, right under the headline and the inside / outside / power strip: the devices you use every day, as a grid of
+tiles, so they don't need a trip through floor -> room. Tap ☆ beside a device in
+any room to pin it and ★ to unpin.
+
+- **A tile.** Its name and a short state ("On · 70%", "Closed", "▶ title"). A
+  tap does the obvious thing: toggles a light or switch, plays or pauses a
+  speaker. A long press, or the ⋯ button, opens the device's full controls in a
+  bottom sheet. A device with no obvious single action (a garage door, a dimmer,
+  a standing-desk preset) has no ⋯: the tile itself opens the sheet.
+- **The sheet.** The device's normal row (toggle, dimmer, media, volume,
+  presets, PIN form) plus its room and **Earlier** / **Later** buttons to
+  reorder (no drag and drop: it doesn't work well on a phone). ✕, the backdrop
+  and Escape close it and focus returns to the tile. It lives in the page's
+  `#popup-slot`, so a motion popup that opens while it is up replaces it. Unpinning from inside the sheet closes it (the server sends an `HX-Trigger: closeSheet`).
+- **No custom keypad.** The garage door's PIN is the ordinary numeric password
+  field in the sheet, so the phone's own keypad and password manager work.
 
 - **Shared, and stored here.** There is no user identity, so the list is
   global to this viewerui: every phone and tablet sees the same pins in the
@@ -98,14 +151,17 @@ reorder (no drag and drop: it doesn't work well on a phone).
   comes back with the device. Moving a row steps over hidden pins. To drop one
   for good, remove its ID from `pinned_devices`.
 - **Live.** The PINNED box is outside the overview's debounced re-render (so a
-  slider being dragged isn't reset): each pinned device's row is pushed on its
-  own when the device changes. If the pinned set changes (a pin, unpin or move
+  slider being dragged isn't reset): each pinned device's tile is pushed on its
+  own when the device changes. An open sheet is not pushed to: its own commands
+  answer with the new row, but a change made elsewhere while it is open shows
+  after closing and reopening it. If the pinned set changes (a pin, unpin or move
   from another tab or phone, noticed on the stream's 20s heartbeat) or a pinned
   device that was missing at load reappears, the whole box is pushed instead.
   A room label is read when the box is drawn, so relinking a device to another
   room shows up on the next such redraw or reload.
-- **Safety.** A pinned row is the same row as in the room, so the garage door
-  still asks for its PIN. Pinning only changes where a control is shown.
+- **Safety.** The sheet holds the same row as the room page, so the garage door
+  still asks for its PIN, and a door tile never sends a door command on a tap
+  (a test asserts this). Pinning only changes where a control is shown.
 
 ## Reading history (sparklines)
 
@@ -142,10 +198,9 @@ Unset, the row isn't rendered and `/devices/{id}/sparklines` is a 404.
   `metrics_addr`, which on h031 means mapping `metricsd.h031.house.internal` to
   loopback via `extra_hosts`, as for housed.
 
-### Overview trends
+### Trends
 
-With `metrics_addr` set, the overview gets a TRENDS box between the CLIMATE and
-MEDIA boxes: interior temperature and humidity (mean), CO2 / VOC / radon (worst
+With `metrics_addr` set, the Trends tab (`/buildings/{id}/trends`) shows a TRENDS box: interior temperature and humidity (mean), CO2 / VOC / radon (worst
 sensor), house power, and one power chart per EV charger, with the same 24h / 7d /
 30d toggle.
 
@@ -161,8 +216,8 @@ sensor), house power, and one power chart per EV charger, with the same 24h / 7d
   `power_consumption.power_usage_w`. A SUM splits across requests past
   metricsd's 64-device cap; a MEAN is capped at 64. Temperature only covers
   sensors that record `air_properties.temperature_c`.
-- **Not in the live push.** The overview body is two swap targets
-  (`#overview`, `#overview-rest`) with TRENDS between them, so the SSE
+- **Not in the live push.** The overview body is three swap targets
+  (`#overview`, `#overview-rest`, `#overview-more`), and TRENDS is on its own page, so the SSE
   re-render never resets the charts or the chosen range. The box loads on page
   load and is cached per series for 60s.
 - **Gaps.** A SUM understates a window where a device has no point, and a chart
@@ -171,10 +226,10 @@ sensor), house power, and one power chart per EV charger, with the same 24h / 7d
 
 ## Garage door PIN
 
-The viewer asks for a shared PIN before it opens the garage door: the `[ OPEN ]`
-button, and the `[ TRIGGER ]` button shown while the door's position is
-unknown (TRIGGER presses the opener's button whatever the door is doing, so it
-can open it too). `[ CLOSE ]` never asks.
+The viewer asks for a shared PIN before it opens the garage door: the `Open`
+button, and the `Trigger` button shown while the door's position is
+unknown (`Trigger` presses the opener's button whatever the door is doing, so it
+can open it too). `Close` never asks.
 
 - **Config.** `viewerui.door_pin_hash` is a bcrypt hash, never the PIN
   (`htpasswd -bnBC 10 "" 1234 | tr -d ':\n'`); put it in the sibling secrets

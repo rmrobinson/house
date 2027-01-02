@@ -306,3 +306,26 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 		Charts: s.trendCharts(r.Context(), trendPlan(snap), rng),
 	})
 }
+
+// handleTrendsPage is the Trends tab: the whole-house charts on a page of
+// their own. The box loads its charts through handleTrends, as it did when it
+// sat on the overview.
+func (s *Server) handleTrendsPage(w http.ResponseWriter, r *http.Request) {
+	if s.metrics == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	building, err := s.house.GetBuilding(r.Context(), &api2.GetBuildingRequest{Id: id})
+	if err != nil {
+		s.httpError(w, r, err)
+		return
+	}
+	s.renderPage(w, "trends", trendsPageData{ID: id, Name: building.GetConfig().GetName(), Trends: true})
+}
+
+type trendsPageData struct {
+	ID     string
+	Name   string
+	Trends bool
+}

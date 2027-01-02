@@ -31,6 +31,16 @@ func postFrom(s *Server, path, body, currentURL string) *httptest.ResponseRecord
 	return rec
 }
 
+// getFrom is get, htmx-style, as if made from the page at currentURL.
+func getFrom(s *Server, path, currentURL string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("GET", path, nil)
+	r.Header.Set("HX-Request", "true")
+	r.Header.Set("HX-Current-URL", currentURL)
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, r)
+	return rec
+}
+
 // twoPinnable puts a lamp (room Bath) and a speaker (no room) on the house.
 func twoPinnable(house *fakeHouse, bridge *fakeBridge) (*apiDevice.Device, *apiDevice.Device) {
 	l, sp := lamp(false), speaker("Den", false, true, true)
@@ -75,10 +85,11 @@ func TestOverviewHasAnEmptyPinnedBox(t *testing.T) {
 	body := get(s, "/buildings/b1/overview").Body.String()
 	assert.Contains(t, body, `id="pinned"`)
 	assert.Contains(t, body, "Nothing pinned")
-	assert.Less(t, strings.Index(body, `id="pinned"`), strings.Index(body, `id="overview"`), "PINNED comes first")
+	assert.Less(t, strings.Index(body, `id="overview"`), strings.Index(body, `id="pinned"`), "the headline comes first, then PINNED")
+	assert.Less(t, strings.Index(body, `id="pinned"`), strings.Index(body, `id="overview-rest"`))
 }
 
-func TestOverviewShowsPinnedDevicesWithControlsAndMoveArrows(t *testing.T) {
+func TestOverviewShowsPinnedDevicesAsTilesInPinOrder(t *testing.T) {
 	s, house, bridge := startTestServer(t)
 	twoPinnable(house, bridge)
 	require.NoError(t, s.pins.Pin("speaker-Den"))
@@ -87,16 +98,100 @@ func TestOverviewShowsPinnedDevicesWithControlsAndMoveArrows(t *testing.T) {
 	body := get(s, "/buildings/b1/overview").Body.String()
 
 	assert.NotContains(t, body, "Nothing pinned")
-	assert.Less(t, strings.Index(body, `id="device-speaker-Den"`), strings.Index(body, `id="device-lamp"`), "pin order")
-	assert.Contains(t, body, `hx-post="/devices/lamp/commands"`, "the normal controls are there")
+	assert.Less(t, strings.Index(body, `id="tile-speaker-Den"`), strings.Index(body, `id="tile-lamp"`), "pin order")
+	// A light's tap toggles it; the lamp's ⋯ opens its controls.
+	assert.Contains(t, body, `hx-post="/devices/lamp/commands" hx-vals='{"on": "true", "tile": "1"}'`)
+	assert.Contains(t, body, `hx-get="/devices/lamp/sheet"`)
+	assert.Contains(t, body, `aria-label="Controls for Lamp"`)
+	assert.Contains(t, body, `data-more="tile-more-lamp"`, "a long press finds the button that opens the sheet")
+	// The slider, the room label and the arrows are in the sheet, not the tile.
+	assert.NotContains(t, body, `class="dimmer"`)
+	assert.NotContains(t, body, "pin-up-")
+}
+
+func TestTilesTapActionByDeviceKind(t *testing.T) {
+	lampOn, sp := deviceToView(lamp(true)), deviceToView(speaker("Den", true, true, true))
+	door := deviceToView(garageDoor(apiTrait.OpenClose_POSITION_CLOSED, true))
+
+	assert.Equal(t, "toggle", lampOn.TilePrimary())
+	assert.Equal(t, "On · 40%", lampOn.TileState())
+	assert.Equal(t, "ptile on", lampOn.TileClass())
+	assert.Equal(t, "playback", sp.TilePrimary())
+	assert.Contains(t, sp.TileState(), "▶")
+	assert.Equal(t, "", door.TilePrimary(), "a door never opens with one tap")
+	thermo := lampOn
+	thermo.Kind = "Thermostat"
+	assert.Equal(t, "", thermo.TilePrimary(), "a tap must not switch the furnace off")
+	assert.Equal(t, "Closed", door.TileState())
+	assert.Equal(t, "ptile", door.TileClass())
+	assert.Equal(t, "ptile on", deviceToView(garageDoor(apiTrait.OpenClose_POSITION_OPEN, true)).TileClass())
+	assert.Equal(t, "Off", deviceToView(lamp(false)).TileState())
+}
+
+func TestTileForADoorOpensTheSheetAndHasNoDirectCommand(t *testing.T) {
+	var sb strings.Builder
+	require.NoError(t, fragments.ExecuteTemplate(&sb, "pin_tile", deviceToView(garageDoor(apiTrait.OpenClose_POSITION_CLOSED, true))))
+	html := sb.String()
+	assert.Contains(t, html, `hx-get="/devices/garage1/sheet"`)
+	assert.NotContains(t, html, "hx-post", "no tap on the tile can operate the door")
+	assert.NotContains(t, html, `class="ptile-more"`, "the tile itself is the opener")
+}
+
+func TestSheetHasTheNormalControlsAndPositionButtons(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("speaker-Den"))
+	require.NoError(t, s.pins.Pin("lamp"))
+
+	rec := getFrom(s, "/devices/lamp/sheet", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	body := rec.Body.String()
+	assert.Contains(t, body, `id="sheet"`)
+	assert.Contains(t, body, `role="dialog"`)
+	assert.Contains(t, body, "data-close-popup")
+	assert.Contains(t, body, `hx-post="/devices/lamp/commands"`, "the normal row, dimmer and all")
 	assert.Contains(t, body, "Bath", "the room label")
-	assert.Contains(t, body, "Unassigned")
 	assert.Contains(t, body, `hx-post="/buildings/b1/pins/lamp/move"`)
-	assert.Contains(t, body, `aria-label="Move Lamp up"`)
-	// First item's up and last item's down are disabled.
-	assert.Regexp(t, `id="pin-up-speaker-Den" disabled`, body)
-	assert.Regexp(t, `id="pin-down-lamp" disabled`, body)
-	assert.NotRegexp(t, `id="pin-up-lamp" disabled`, body)
+	// Lamp is the last of two: only "later" is disabled.
+	assert.Regexp(t, `aria-label="Move Lamp later"`, body)
+	assert.Regexp(t, `<button class="action" disabled aria-label="Move Lamp later"`, body)
+	assert.NotRegexp(t, `<button class="action" disabled aria-label="Move Lamp earlier"`, body)
+}
+
+func TestSheetNeedsTheOverviewAndToleratesAnUnpinnedDevice(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	assert.Equal(t, http.StatusBadRequest, get(s, "/devices/lamp/sheet").Code, "no overview page, no building")
+
+	rec := getFrom(s, "/devices/lamp/sheet", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code, "not pinned any more: still works")
+	assert.NotContains(t, rec.Body.String(), "/move")
+}
+
+func TestPinnedGarageSheetStillAsksForThePIN(t *testing.T) {
+	s, _, bridge := startTestServer(t)
+	door := garageDoor(apiTrait.OpenClose_POSITION_CLOSED, true)
+	bridge.listed = []*apiDevice.Device{door}
+	bridge.devices = map[string]*apiDevice.Device{door.GetId(): door}
+	require.NoError(t, s.pins.Pin("garage1"))
+
+	body := getFrom(s, "/devices/garage1/sheet", fromOverview).Body.String()
+	assert.Contains(t, body, `type="password"`)
+	assert.Contains(t, body, `name="door" value="open"`)
+	assert.NotContains(t, body, `hx-vals='{"door": "open"}'`, "no PIN-less open button")
+}
+
+func TestCommandFromATileAnswersWithATile(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+
+	rec := postFrom(s, "/devices/lamp/commands", "on=true&tile=1", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `id="tile-lamp"`)
+	assert.NotContains(t, rec.Body.String(), "<tr", "a tile, not a table row")
+
+	rec = postFrom(s, "/devices/lamp/commands", "on=true", fromOverview)
+	assert.Contains(t, rec.Body.String(), `id="device-lamp"`, "anything else still gets the row")
 }
 
 func TestPinFromRoomPageFlipsTheStar(t *testing.T) {
@@ -129,12 +224,12 @@ func TestPinFromOverviewAnswersWithTheWholeBox(t *testing.T) {
 	assert.Equal(t, "#pinned", rec.Header().Get("HX-Retarget"))
 	assert.Equal(t, "outerHTML", rec.Header().Get("HX-Reswap"))
 	assert.Contains(t, rec.Body.String(), `id="pinned"`)
-	assert.Contains(t, rec.Body.String(), `id="device-lamp"`)
+	assert.Contains(t, rec.Body.String(), `id="tile-lamp"`)
 
 	rec = postFrom(s, "/devices/lamp/pin", "pinned=false", fromOverview)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), "Nothing pinned")
-	assert.NotContains(t, rec.Body.String(), `id="device-lamp"`)
+	assert.NotContains(t, rec.Body.String(), `id="tile-lamp"`)
 	assert.Empty(t, s.pins.IDs())
 }
 
@@ -188,8 +283,7 @@ func TestPinMove(t *testing.T) {
 	assert.Equal(t, []string{"speaker-Den", "lamp"}, s.pins.IDs())
 	body := rec.Body.String()
 	assert.Contains(t, body, `id="pinned"`, "the whole box comes back")
-	assert.Less(t, strings.Index(body, `id="device-speaker-Den"`), strings.Index(body, `id="device-lamp"`))
-	assert.Regexp(t, `id="pin-up-speaker-Den" disabled`, body, "arrows follow the new positions")
+	assert.Less(t, strings.Index(body, `id="tile-speaker-Den"`), strings.Index(body, `id="tile-lamp"`))
 
 	rec = postFrom(s, "/buildings/b1/pins/speaker-Den/move", "dir=up", fromOverview)
 	require.Equal(t, http.StatusOK, rec.Code, "moving the first item up is a no-op, not an error")
@@ -219,8 +313,8 @@ func TestPinMoveOfAnUnpinnedDeviceResyncsTheStalePage(t *testing.T) {
 
 	rec := postFrom(s, "/buildings/b1/pins/speaker-Den/move", "dir=up", fromOverview)
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `id="device-lamp"`)
-	assert.NotContains(t, rec.Body.String(), `id="device-speaker-Den"`)
+	assert.Contains(t, rec.Body.String(), `id="tile-lamp"`)
+	assert.NotContains(t, rec.Body.String(), `id="tile-speaker-Den"`)
 	assert.Equal(t, []string{"lamp"}, s.pins.IDs())
 }
 
@@ -247,9 +341,9 @@ func TestPinMoveReportsAFailureToSave(t *testing.T) {
 	assert.Equal(t, []string{"lamp", "speaker-Den"}, s.pins.IDs())
 }
 
-// Pinning only moves a row; it must never turn the garage door's PIN prompt
-// into a plain button.
-func TestPinnedGarageDoorStillAsksForThePIN(t *testing.T) {
+// Pinning only moves a control; it must never turn the garage door's PIN
+// prompt into a plain button, in the box or the sheet.
+func TestPinnedGarageDoorTileNeverOperatesTheDoor(t *testing.T) {
 	s, _, bridge := startTestServer(t)
 	door := garageDoor(apiTrait.OpenClose_POSITION_CLOSED, true)
 	bridge.listed = []*apiDevice.Device{door}
@@ -258,27 +352,12 @@ func TestPinnedGarageDoorStillAsksForThePIN(t *testing.T) {
 	rec := postFrom(s, "/devices/garage1/pin", "pinned=true", fromOverview)
 	require.Equal(t, http.StatusOK, rec.Code)
 	body := rec.Body.String()
-	assert.Contains(t, body, `id="device-garage1"`)
-	assert.Contains(t, body, `type="password"`, "OPEN still sits behind the PIN field")
-	assert.Contains(t, body, `name="door" value="open"`)
-	assert.NotContains(t, body, `hx-vals='{"door": "open"}'`, "no PIN-less open button")
+	assert.Contains(t, body, `id="tile-garage1"`)
+	assert.Contains(t, body, `hx-get="/devices/garage1/sheet"`)
+	assert.NotContains(t, body, `hx-vals='{"door"`, "no door command on the tile")
 }
 
-func TestPinnedCommandResponseKeepsTheRowAndItsHeaderInThePage(t *testing.T) {
-	s, house, bridge := startTestServer(t)
-	twoPinnable(house, bridge)
-	require.NoError(t, s.pins.Pin("lamp"))
-
-	// A command replaces only the device's own row; the room label and
-	// arrows live in a separate header row, so they survive.
-	rec := postFrom(s, "/devices/lamp/commands", "on=true", fromOverview)
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "[ ON ]")
-	assert.Contains(t, rec.Body.String(), `aria-label="Unpin Lamp"`, "still shows as pinned")
-	assert.NotContains(t, rec.Body.String(), "pin-head")
-}
-
-func TestOverviewEventsPushPinnedDevicesRowsOnly(t *testing.T) {
+func TestOverviewEventsPushPinnedDevicesTilesOnly(t *testing.T) {
 	s, house, bridge := startTestServer(t)
 	l, sp := twoPinnable(house, bridge)
 	require.NoError(t, s.pins.Pin("lamp"))
@@ -296,7 +375,7 @@ func TestOverviewEventsPushPinnedDevicesRowsOnly(t *testing.T) {
 		for {
 			n, err := resp.Body.Read(buf)
 			got.Write(buf[:n])
-			if strings.Contains(got.String(), `id="device-lamp"`) || err != nil {
+			if strings.Contains(got.String(), `id="tile-lamp"`) || err != nil {
 				done <- got.String()
 				return
 			}
@@ -313,8 +392,9 @@ func TestOverviewEventsPushPinnedDevicesRowsOnly(t *testing.T) {
 		select {
 		case got := <-done:
 			assert.Contains(t, got, `hx-swap-oob="true"`)
-			assert.Contains(t, got, `aria-label="Unpin Lamp"`)
-			assert.NotContains(t, got, `id="device-speaker-Den"`, "an unpinned device isn't pushed")
+			assert.Contains(t, got, `id="tile-lamp"`)
+			assert.NotContains(t, got, `id="tile-speaker-Den"`, "an unpinned device isn't pushed")
+			assert.NotContains(t, got, `id="device-lamp"`, "only the tile: an open sheet answers its own commands")
 			return
 		case <-time.After(50 * time.Millisecond):
 			push(sp)
@@ -370,7 +450,7 @@ func TestOverviewEventsRedrawTheBoxWhenAHiddenPinComesBack(t *testing.T) {
 		for {
 			n, err := resp.Body.Read(buf)
 			got.Write(buf[:n])
-			if strings.Contains(got.String(), `id="device-lamp"`) || err != nil {
+			if strings.Contains(got.String(), `id="tile-lamp"`) || err != nil {
 				done <- got.String()
 				return
 			}
@@ -392,4 +472,54 @@ func TestOverviewEventsRedrawTheBoxWhenAHiddenPinComesBack(t *testing.T) {
 			t.Fatal("the box was never redrawn")
 		}
 	}
+}
+
+// Bridge-chosen device IDs can hold a quote, a space or a slash. None of them
+// may break out of an attribute or reach a script.
+func TestTileAndSheetEscapeAHostileDeviceID(t *testing.T) {
+	const id = `x'); alert(1);// "y z/../?`
+	d := lamp(true)
+	d.Id = id
+	dv := deviceToView(d)
+
+	var sb strings.Builder
+	require.NoError(t, fragments.ExecuteTemplate(&sb, "pin_tile", dv))
+	require.NoError(t, fragments.ExecuteTemplate(&sb, "pin_sheet", sheetView{Device: dv, BuildingID: "b1", Pinned: true}))
+	html := sb.String()
+
+	assert.Contains(t, html, `hx-get="/devices/x%27%29%3B%20alert%281%29%3B%2F%2F%20%22y%20z%2F..%2F%3F/sheet"`, "a path-escaped url")
+	assert.Contains(t, html, `hx-post="/devices/x%27%29%3B%20alert%281%29%3B%2F%2F%20%22y%20z%2F..%2F%3F/commands" hx-vals=`, "the tile's command url is escaped too")
+	assert.Contains(t, html, `hx-post="/buildings/b1/pins/x%27%29%3B%20alert%281%29%3B%2F%2F%20%22y%20z%2F..%2F%3F/move"`)
+	assert.Contains(t, html, `data-sheet="/devices/x%27%29`, "the handler reads a data attribute, not the id")
+	assert.NotContains(t, html, `hx-on::after-request="htmx.ajax('GET','/`, "no id is spliced into script")
+	assert.NotContains(t, html, `"x');`)
+	assert.NotContains(t, html, `/devices/x&#39;`, "no raw id in any url, the shared row included")
+	assert.NotContains(t, html, "htmx.ajax('GET','/devices")
+}
+
+func TestTileButtonsHaveStableIDsForFocus(t *testing.T) {
+	var sb strings.Builder
+	require.NoError(t, fragments.ExecuteTemplate(&sb, "pin_tile", deviceToView(lamp(true))))
+	assert.Contains(t, sb.String(), `id="tile-main-lamp"`, "htmx can put focus back after the tile is redrawn")
+	assert.Contains(t, sb.String(), `id="tile-more-lamp"`)
+}
+
+func TestUnpinFromTheSheetClosesIt(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("lamp"))
+
+	rec := postFrom(s, "/devices/lamp/pin", "pinned=false", fromOverview)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "closeSheet", rec.Header().Get("HX-Trigger"))
+	assert.Contains(t, get(s, "/buildings/b1/overview").Body.String(), "addEventListener('closeSheet'")
+}
+
+func TestSheetPositionButtonsOnlyRefetchOnSuccess(t *testing.T) {
+	s, house, bridge := startTestServer(t)
+	twoPinnable(house, bridge)
+	require.NoError(t, s.pins.Pin("lamp"))
+	require.NoError(t, s.pins.Pin("speaker-Den"))
+	body := getFrom(s, "/devices/lamp/sheet", fromOverview).Body.String()
+	assert.Equal(t, 2, strings.Count(body, "if (event.detail.successful) htmx.ajax("))
 }

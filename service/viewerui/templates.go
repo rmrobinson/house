@@ -10,7 +10,7 @@ import (
 var templatesFS embed.FS
 
 // templateFuncs is available to every template here.
-var templateFuncs = template.FuncMap{"domid": domID}
+var templateFuncs = template.FuncMap{"domid": domID, "tabs": tabBar}
 
 // domID makes a device ID safe to embed in an element id and in the
 // "#<id>" selectors htmx builds from it (hx-target, and the id match for
@@ -42,6 +42,8 @@ func domID(id string) string {
 // (same approach as adminui's templates.go).
 var pages = map[string]*template.Template{
 	"buildings": mustParsePage("templates/buildings.html"),
+	"trends":    mustParsePage("templates/trends.html"),
+	"cameras":   mustParsePage("templates/cameras.html"),
 	"overview":  mustParsePage("templates/overview.html", "templates/partials/overview.html", "templates/partials/device_row.html"),
 	"building": mustParsePage("templates/building.html",
 		"templates/partials/floor_panel.html", "templates/partials/room_detail.html", "templates/partials/device_row.html"),

@@ -88,7 +88,7 @@ func (s *Server) handleBuilding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := buildingPageData{ID: id, Name: building.GetConfig().GetName()}
+	data := buildingPageData{ID: id, Name: building.GetConfig().GetName(), Trends: s.metrics != nil}
 	floorID := r.URL.Query().Get("floor")
 
 	// ?room= lets a room be linked to directly (no htmx swap to have
@@ -356,7 +356,7 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		s.renderDeviceRow(w, r, id, err)
 		return
 	}
-	s.renderFragment(w, "device_row", s.viewOf(d))
+	s.renderDevice(w, r, s.viewOf(d))
 }
 
 // renderDeviceRow re-renders id's row from current state with err inline, so
@@ -370,5 +370,16 @@ func (s *Server) renderDeviceRow(w http.ResponseWriter, r *http.Request, id stri
 	}
 	dv := s.viewOf(cur)
 	dv.Error = houseview.Message(err)
+	s.renderDevice(w, r, dv)
+}
+
+// renderDevice answers a command with the piece of page that asked: a pinned
+// tile when the request says it came from one (its buttons post tile=1), the
+// device's row otherwise. Only the shape of the answer depends on it.
+func (s *Server) renderDevice(w http.ResponseWriter, r *http.Request, dv deviceView) {
+	if r.PostForm.Get("tile") == "1" {
+		s.renderFragment(w, "pin_tile", dv)
+		return
+	}
 	s.renderFragment(w, "device_row", dv)
 }

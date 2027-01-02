@@ -1,5 +1,7 @@
+{{define "title"}}Rooms · {{.Name}}{{end}}
 {{define "content"}}
-<h1>{{.Name}} <a class="dim" href="/buildings/{{.ID}}/overview">[ OVERVIEW ]</a></h1>
+{{template "tabbar" tabs .ID "rooms" .Trends}}
+<h1>Rooms</h1>
 {{/* The SSE extension only listens on elements with sse-swap; each message is
 a set of hx-swap-oob fragments (sse.go), so the element itself swaps nothing. */}}
 <div hidden hx-ext="sse" sse-connect="/buildings/{{.ID}}/events" sse-swap="message" hx-swap="none"></div>

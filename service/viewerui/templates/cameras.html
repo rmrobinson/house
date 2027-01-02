@@ -1,0 +1,41 @@
+{{define "title"}}Cameras · {{.Name}}{{end}}
+{{define "content"}}
+{{template "tabbar" tabs .ID "cameras" .Trends}}
+<h1>Cameras</h1>
+{{if .Cameras}}<div class="cams" data-refresh="{{.Refresh}}">{{range .Cameras}}<button class="cam{{if .Motion}} motion{{end}}" aria-label="{{.Name}}, {{.Room}}{{if .Motion}}, motion{{end}}: watch live"{{if .Live}} hx-get="{{.LiveHref}}" hx-target="#popup-slot" hx-swap="innerHTML"{{else}} disabled{{end}}>
+  {{if .HasStill}}<img class="still" src="{{.StillHref}}" alt="" loading="lazy">{{end}}
+  <span class="cam-name">{{.Name}}<small>{{.Room}}{{if .Motion}} · motion{{end}}</small></span>{{if .Live}}<span class="cam-live">Live</span>{{end}}
+</button>{{end}}</div>
+<p class="dim cams-note">Pictures refresh every {{.Refresh}} seconds. Tap one to watch live.</p>
+{{else}}<div class="box"><div class="pad dim">No cameras are linked to a room.</div></div>{{end}}
+<div id="popup-slot"></div>
+<script>
+// Reload each picture on a timer: off screen first, so a tile never flashes empty;
+// one request per tile at a time; not while the page is hidden, with a catch-up
+// the moment it is shown again. A picture that can't load is hidden (the error
+// event doesn't bubble, so listen in the capture phase).
+(function () {
+  var box = document.querySelector('.cams');
+  if (!box) return;
+  function refresh() {
+    if (document.hidden) return;
+    box.querySelectorAll('img.still').forEach(function (img) {
+      if (img.dataset.loading) return;
+      img.dataset.loading = '1';
+      var base = img.getAttribute('src').split('&t=')[0], next = new Image();
+      next.onload = function () { img.src = next.src; img.classList.remove('failed'); delete img.dataset.loading; };
+      next.onerror = function () { delete img.dataset.loading; };
+      next.src = base + '&t=' + Date.now();
+    });
+  }
+  document.addEventListener('error', function (e) {
+    if (e.target.matches && e.target.matches('img.still')) e.target.classList.add('failed');
+  }, true);
+  document.addEventListener('visibilitychange', refresh);
+  var timer = setInterval(function () {
+    if (!box.isConnected) { clearInterval(timer); return; }
+    refresh();
+  }, Number(box.dataset.refresh) * 1000);
+})();
+</script>
+{{end}}
