@@ -19,18 +19,18 @@ require (
 	github.com/pion/webrtc/v4 v4.2.25
 	github.com/rafalop/sevensegment v0.0.0-20230407112555-2f144c34733e
 	github.com/richard87/esphome-apiclient v1.1.0
-	github.com/rmrobinson/airthings-btle v0.0.0-20261017191638-b0d95b9738cf
-	github.com/rmrobinson/google-smart-home-action-go v0.0.0-20261122214805-39731197d47d
-	github.com/rmrobinson/monoprice-amp-go v0.0.0-20261004150838-86d556a9d037
-	github.com/rmrobinson/omada v0.0.0-20261205201551-609e20f2a01f
+	github.com/rmrobinson/airthings-btle v0.1.0
+	github.com/rmrobinson/google-smart-home-action-go v0.2.0-rc.1
+	github.com/rmrobinson/monoprice-amp-go v0.1.0
+	github.com/rmrobinson/omada v0.1.0
 	github.com/spf13/cobra v1.10.1
 	github.com/spf13/viper v1.19.0
 	github.com/stretchr/testify v1.12.1
 	github.com/tarm/serial v0.0.0-20180830185346-98f6abe2eb07
 	github.com/yuin/gopher-lua v1.1.2
 	go.uber.org/zap v1.27.1
-	golang.org/x/crypto v0.57.0
-	golang.org/x/sync v0.23.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/sync v0.25.0
 	google.golang.org/api v0.171.0
 	google.golang.org/grpc v1.74.2
 	google.golang.org/protobuf v1.36.11
@@ -98,10 +98,10 @@ require (
 	github.com/magiconair/properties v1.8.7 // indirect
 	github.com/miekg/dns v1.1.72 // indirect
 	github.com/mitchellh/mapstructure v1.5.0 // indirect
-	github.com/oapi-codegen/runtime v1.1.2 // indirect
+	github.com/oapi-codegen/runtime v1.10.1 // indirect
 	github.com/pelletier/go-toml/v2 v2.2.2 // indirect
 	github.com/r3labs/sse v0.0.0-20210224172625-26fe804710bc // indirect
-	github.com/rmrobinson/nanoleaf-go v0.0.0-20260921023634-a20a85ded00c
+	github.com/rmrobinson/nanoleaf-go v0.1.0
 	github.com/sagikazarmark/locafero v0.4.0 // indirect
 	github.com/sagikazarmark/slog-shim v0.1.0 // indirect
 	github.com/saltosystems/winrt-go v0.0.0-20260107125907-434129c1811c // indirect
@@ -121,11 +121,11 @@ require (
 	go.uber.org/atomic v1.10.0 // indirect
 	go.uber.org/multierr v1.10.0 // indirect
 	golang.org/x/exp v0.0.0-20260212183809-81e46e3db34a // indirect
-	golang.org/x/mod v0.41.0 // indirect
-	golang.org/x/net v0.59.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
-	golang.org/x/tools v0.50.0 // indirect
+	golang.org/x/mod v0.42.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/tools v0.52.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20250528174236-200df99c418a // indirect
 	gopkg.in/cenkalti/backoff.v1 v1.1.0 // indirect
 	gopkg.in/ini.v1 v1.67.0 // indirect
