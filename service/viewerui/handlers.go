@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -375,9 +374,10 @@ func (s *Server) renderDeviceRow(w http.ResponseWriter, r *http.Request, id stri
 }
 
 // renderDevice answers a command with the piece of page that asked: a pinned
-// tile when htmx says its target was one, the device's row otherwise.
+// tile when the request says it came from one (its buttons post tile=1), the
+// device's row otherwise. Only the shape of the answer depends on it.
 func (s *Server) renderDevice(w http.ResponseWriter, r *http.Request, dv deviceView) {
-	if strings.HasPrefix(r.Header.Get("HX-Target"), "tile-") {
+	if r.PostForm.Get("tile") == "1" {
 		s.renderFragment(w, "pin_tile", dv)
 		return
 	}

@@ -124,6 +124,8 @@ func (s *Server) pinnedBoxResponse(w http.ResponseWriter, r *http.Request, build
 	// The star that was clicked targets its own row; the box is what changed.
 	w.Header().Set("HX-Retarget", "#pinned")
 	w.Header().Set("HX-Reswap", "outerHTML")
+	// The sheet (if this came from its star) describes a pin that may be gone.
+	w.Header().Set("HX-Trigger", "closeSheet")
 	s.renderFragment(w, "pinned_box", pv)
 }
 

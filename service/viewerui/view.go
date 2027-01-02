@@ -1,10 +1,10 @@
 package main
 
 import (
-	"strconv"
 	"cmp"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	api2 "github.com/rmrobinson/house/api"
@@ -155,11 +155,11 @@ type floorPanelView struct {
 }
 
 type buildingPageData struct {
-	ID    string
-	Name  string
+	ID   string
+	Name string
 	// Trends is whether a metrics server is configured (the tab bar's Trends tab).
 	Trends bool
-	Panel floorPanelView
+	Panel  floorPanelView
 	// Room is preloaded when a room is requested directly (?room=) rather
 	// than via an htmx swap; nil otherwise.
 	Room *roomDetailView
@@ -375,6 +375,17 @@ func tabBar(buildingID, active string, trends bool) []tabView {
 		tabs = append(tabs, tabView{Label: "Trends", Href: base + "/trends", Icon: "trends", Active: active == "trends"})
 	}
 	return tabs
+}
+
+// SheetHref is the URL of the device's bottom sheet.
+func (d deviceView) SheetHref() string { return "/devices/" + url.PathEscape(d.ID) + "/sheet" }
+
+// CommandHref is the URL a tile's buttons post commands to.
+func (d deviceView) CommandHref() string { return "/devices/" + url.PathEscape(d.ID) + "/commands" }
+
+// MoveHref is the URL that moves the device within the PINNED box.
+func (d deviceView) MoveHref(buildingID string) string {
+	return "/buildings/" + url.PathEscape(buildingID) + "/pins/" + url.PathEscape(d.ID) + "/move"
 }
 
 // TilePrimary is what tapping a pinned tile does: "toggle" (on/off), "playback"

@@ -461,7 +461,7 @@ document.addEventListener('pointerdown', function (e) {
   var b = e.target.closest && e.target.closest('.ptile-main[data-more]');
   pressFired = false;
   clearTimeout(pressTimer);
-  if (!b) return;
+  if (!b || e.button > 0) return;
   pressTimer = setTimeout(function () {
     var more = document.getElementById(b.dataset.more);
     if (more) { pressFired = true; more.click(); }
@@ -477,6 +477,9 @@ document.addEventListener('click', function (e) {
   }
   pressFired = false;
 }, true);
+document.addEventListener('keydown', function () { pressFired = false; }, true);
+// The server asks for the sheet to close when it changes the pin set from inside it.
+document.body.addEventListener('closeSheet', function () { closePopup(); });
 document.addEventListener('contextmenu', function (e) {
   if (e.target.closest && e.target.closest('.ptile-main')) e.preventDefault();
 });

@@ -125,7 +125,7 @@ any room to pin it and ★ to unpin.
   presets, PIN form) plus its room and **Earlier** / **Later** buttons to
   reorder (no drag and drop: it doesn't work well on a phone). ✕, the backdrop
   and Escape close it and focus returns to the tile. It lives in the page's
-  `#popup-slot`, so a motion popup that opens while it is up replaces it.
+  `#popup-slot`, so a motion popup that opens while it is up replaces it. Unpinning from inside the sheet closes it (the server sends an `HX-Trigger: closeSheet`).
 - **No custom keypad.** The garage door's PIN is the ordinary numeric password
   field in the sheet, so the phone's own keypad and password manager work.
 
