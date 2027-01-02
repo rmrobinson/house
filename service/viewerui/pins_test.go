@@ -117,7 +117,8 @@ func TestTilesTapActionByDeviceKind(t *testing.T) {
 	assert.Equal(t, "On · 40%", lampOn.TileState())
 	assert.Equal(t, "ptile on", lampOn.TileClass())
 	assert.Equal(t, "playback", sp.TilePrimary())
-	assert.Contains(t, sp.TileState(), "▶")
+	assert.Contains(t, sp.TileState(), "Playing")
+	assert.NotContains(t, sp.TileState(), "▶", "a phone may draw it as an emoji")
 	assert.Equal(t, "", door.TilePrimary(), "a door never opens with one tap")
 	thermo := lampOn
 	thermo.Kind = "Thermostat"

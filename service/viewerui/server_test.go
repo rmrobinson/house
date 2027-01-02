@@ -1034,9 +1034,10 @@ func TestDeviceRowRendersMediaControlsGatedOnSkipCapability(t *testing.T) {
 	require.NoError(t, fragments.ExecuteTemplate(&sb, "device_row_cells", deviceToView(speaker("Kitchen Speaker", true, false, true))))
 	body := sb.String()
 
-	assert.Contains(t, body, `⏸`, "playing shows the pause icon")
+	assert.Contains(t, body, `<path fill="currentColor" d="M7 5h4v14H7zM13 5h4v14h-4z"/>`, "playing shows the pause icon")
+	assert.NotContains(t, body, "⏸", "an SVG, not a character a phone may turn into an emoji")
 	assert.Contains(t, body, `hx-vals='{"playback": "pause"}'`)
-	assert.Contains(t, body, `aria-label="Kitchen Speaker next" hx-post="/devices/speaker-Kitchen%20Speaker/commands" hx-vals='{"skip": "forward"}' hx-target="#device-speaker-Kitchen_20Speaker" hx-swap="outerHTML" hx-disabled-elt="this">⏭`)
+	assert.Contains(t, body, `aria-label="Kitchen Speaker next" hx-post="/devices/speaker-Kitchen%20Speaker/commands" hx-vals='{"skip": "forward"}' hx-target="#device-speaker-Kitchen_20Speaker" hx-swap="outerHTML" hx-disabled-elt="this"><svg class="ico"`)
 	assert.Contains(t, body, ` disabled aria-label="Kitchen Speaker next"`, "can_skip_forward false disables next")
 	assert.NotContains(t, body, ` disabled aria-label="Kitchen Speaker previous"`, "can_skip_backward true enables previous")
 	assert.Contains(t, body, `class="volume" name="volume" min="0" max="16" step="1" value="7"`)

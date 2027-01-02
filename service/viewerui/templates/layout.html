@@ -115,6 +115,7 @@
   button { font: inherit; }
   button.toggle, button.action { background: var(--surface2); border: none; border-radius: 99px; color: var(--fg); padding: 0.3rem 0.95rem; cursor: pointer; white-space: nowrap; }
   button.toggle.on { color: #0e1110; background: var(--accent); font-weight: 600; }
+  svg.ico { display: block; width: 1.1em; height: 1.1em; }
   button.toggle:hover, button.action:hover { filter: brightness(1.15); }
   /* On/Off buttons read as a switch; the word stays in the DOM for screen readers. */
   button.toggle.switch { position: relative; width: 3.25rem; height: 2rem; padding: 0; font-size: 0; color: transparent; background: #3a4540; box-shadow: inset 0 0 0 1px #6b7a70; }
@@ -144,6 +145,12 @@
   form.pin { display: inline; }
   input.pin { width: 5rem; background: var(--surface2); border: 1px solid transparent; border-radius: 99px; color: var(--fg); padding: 0.3rem 0.8rem; margin-right: 0.4rem; font: inherit; }
   input.pin:focus { border-color: var(--accent); outline: none; }
+  label.colour, label.ctemp { display: inline-flex; align-items: center; gap: 0.4rem; margin-right: 0.8rem; font-size: 0.82rem; }
+  input[type=color].colour { -webkit-appearance: none; appearance: none; width: 2.25rem; height: 2.25rem; padding: 0; border: 2px solid #6b7a70; border-radius: 50%; background: none; cursor: pointer; overflow: hidden; }
+  input[type=color].colour::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color].colour::-webkit-color-swatch { border: none; border-radius: 50%; }
+  input[type=color].colour::-moz-color-swatch { border: none; border-radius: 50%; }
+  input.ctemp { width: 7rem; accent-color: #f0b25e; }
   input.dimmer, input.volume { width: 7rem; vertical-align: middle; margin-right: 0.6rem; accent-color: var(--accent); }
   /* Wide windows keep each device's controls on one line, hugging the right edge;
      narrower ones let the cell wrap rather than overflow the page. */
@@ -153,22 +160,29 @@
   tr.readings td { padding: 0 1rem 0.6rem; font-size: 0.78rem; color: var(--dim); }
   html:not(.hide-readings) table.devices tr:has(+ tr.readings:not([hidden])) td { border-bottom: none; }
   tr.readings[hidden], html.hide-readings tr.readings { display: none; }
-  tr.sparks td { padding: 0 1rem 0.6rem; font-size: 0.78rem; }
+  tr.sparks td { padding: 0.2rem 1rem 0.8rem; font-size: 0.78rem; }
   html:not(.hide-readings) table.devices tr.readings:not([hidden]):has(+ tr.sparks) td { border-bottom: none; }
   html.hide-readings tr.sparks { display: none; }
-  .spark-range { margin-right: 1rem; white-space: nowrap; }
-  .spark-range button.action { padding: 0.05rem 0.6rem; font-size: 0.78rem; }
+  .spark-range { display: inline-flex; gap: 0.4rem; margin-right: 1rem; white-space: nowrap; }
+  .spark-range button.action { padding: 0.3rem 0.9rem; font-size: 0.82rem; }
   .spark-range button.action.on { color: #0e1110; background: var(--fg); font-weight: 600; }
-  .spark-set { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 1rem; vertical-align: middle; }
-  .spark-tabs { display: inline-flex; flex-wrap: wrap; gap: 0.1rem 0.15rem; }
-  .spark-tab { padding: 0 0.55rem; border-radius: 99px; color: var(--dim); cursor: default; }
+  .spark-set { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; vertical-align: middle; }
+  .spark-tabs { display: inline-flex; flex-wrap: wrap; gap: 0.3rem; }
+  .spark-tab { padding: 0.25rem 0.75rem; border-radius: 99px; color: var(--dim); cursor: default; }
   .spark-tab:hover, .spark-tab:focus-visible { color: var(--fg); }
   .spark-tab.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
   .spark-panel { display: none; align-items: center; gap: 0.5rem; white-space: nowrap; }
   .spark-panel.on { display: inline-flex; }
   svg.spark { width: 120px; height: 24px; color: var(--accent); }
   .trends { padding: 0.25rem 1rem 0.9rem; font-size: 0.85rem; }
-  .trends svg.spark { width: 180px; height: 32px; }
+  .trend-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem; margin-top: 0.6rem; }
+  .trend { background: var(--surface2); border-radius: 14px; padding: 0.7rem 0.9rem 0.6rem; }
+  .trend-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+  .trend-label { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+  .trend-val { font-size: 1.15rem; font-weight: 600; }
+  .trends .trend svg.spark { display: block; width: 100%; height: 56px; margin: 0.4rem 0 0.3rem; }
+  .trend-foot { font-size: 0.75rem; }
+  .trend-note { font-size: 0.78rem; margin-top: 0.5rem; }
   .reading { display: inline-block; max-width: 100%; margin-right: 1.25rem; overflow-wrap: anywhere; }
   .reading.alert { color: var(--err); }
   button.action[aria-pressed="false"]:not(.pin-star) { color: var(--dim); }
@@ -383,7 +397,7 @@ document.addEventListener('htmx:oobBeforeSwap', function (e) {
   var t = e.detail.target;
   if (!t || t.tagName !== 'TR') return;
   var active = document.activeElement;
-  if (t.contains(active) && active.matches('input.dimmer, input.volume')) {
+  if (t.contains(active) && active.matches('input.dimmer, input.volume, input.ctemp, input.colour')) {
     e.detail.shouldSwap = false;
     return;
   }

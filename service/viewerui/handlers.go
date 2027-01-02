@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	api2 "github.com/rmrobinson/house/api"
 	"github.com/rmrobinson/house/api/command"
 	apiDevice "github.com/rmrobinson/house/api/device"
+	apiTrait "github.com/rmrobinson/house/api/trait"
 	"github.com/rmrobinson/house/service/lib/houseview"
 )
 
@@ -291,7 +293,7 @@ func (s *Server) handleWHEP(w http.ResponseWriter, r *http.Request) {
 // updated row: form field "on" (true|false) sends OnOff, "brightness"
 // (0-100) sends BrightnessAbsolute, "playback" (play|pause) sends Playback,
 // "skip" (forward|backward) sends SkipForward/SkipBackward, "volume" (0-N)
-// sends VolumeAbsolute, "mode" (a Mode value, e.g. a standing desk preset)
+// sends VolumeAbsolute, "colour" (#rrggbb) or "colour_temp" (kelvin) sends Colour in whichever form the light takes, "mode" (a Mode value, e.g. a standing desk preset)
 // sends Mode, "door" (open|close|trigger) sends OpenClose - open and trigger
 // also need the "pin" field to match viewerui.door_pin_hash.
 func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
@@ -310,6 +312,13 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cmd.Details = &command.Command_BrightnessAbsolute{BrightnessAbsolute: &command.BrightnessAbsolute{BrightnessPercent: int32(level)}}
+	case r.PostForm.Has("colour"), r.PostForm.Has("colour_temp"):
+		c, err := s.colourCommand(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		cmd.Details = &command.Command_Colour{Colour: c}
 	case r.PostForm.Get("on") == "true", r.PostForm.Get("on") == "false":
 		cmd.Details = &command.Command_OnOff{OnOff: &command.OnOff{On: r.PostForm.Get("on") == "true"}}
 	case r.PostForm.Get("playback") == "play":
@@ -347,7 +356,7 @@ func (s *Server) handleDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		}
 		cmd.Details = &command.Command_VolumeAbsolute{VolumeAbsolute: &command.VolumeAbsolute{Level: int32(level)}}
 	default:
-		http.Error(w, `expected on=true|false, brightness=0-100, playback=play|pause, skip=forward|backward, volume=0-N, door=open|close|trigger, or mode=<value>`, http.StatusBadRequest)
+		http.Error(w, `expected on=true|false, brightness=0-100, playback=play|pause, skip=forward|backward, volume=0-N, door=open|close|trigger, colour=#rrggbb, colour_temp=<kelvin>, or mode=<value>`, http.StatusBadRequest)
 		return
 	}
 
@@ -382,4 +391,39 @@ func (s *Server) renderDevice(w http.ResponseWriter, r *http.Request, dv deviceV
 		return
 	}
 	s.renderFragment(w, "device_row", dv)
+}
+
+// colourCommand builds the Colour command for a "colour" (#rrggbb) or
+// "colour_temp" (kelvin) form field. It asks the device which colour form it
+// takes (RGB, or hue/saturation) and what temperature range it has, so the
+// request is checked against the device, not trusted.
+func (s *Server) colourCommand(r *http.Request) (*command.Colour, error) {
+	d, err := s.bridge.GetDevice(r.Context(), &api2.GetDeviceRequest{Id: r.PathValue("id")})
+	if err != nil {
+		return nil, errors.New("unknown device")
+	}
+	attrs := lightColour(d).GetAttributes()
+	if !attrs.GetCanControl() {
+		return nil, errors.New("device has no colour control")
+	}
+	if r.PostForm.Has("colour_temp") {
+		k, err := strconv.Atoi(r.PostForm.Get("colour_temp"))
+		rng := attrs.GetColourTemperatureRange()
+		if err != nil || rng == nil || k < int(rng.GetMinK()) || k > int(rng.GetMaxK()) {
+			return nil, errors.New("colour_temp must be a whole number of kelvin within the device's range")
+		}
+		return &command.Colour{Value: &command.Colour_ColourTemperatureK{ColourTemperatureK: int32(k)}}, nil
+	}
+	red, green, blue, ok := parseHexColour(r.PostForm.Get("colour"))
+	if !ok {
+		return nil, errors.New("colour must be #rrggbb")
+	}
+	switch attrs.GetMode() {
+	case apiTrait.Colour_Attributes_MODE_RGB:
+		return &command.Colour{Value: &command.Colour_Rgb{Rgb: &command.Colour_RGB{Red: int32(red), Green: int32(green), Blue: int32(blue)}}}, nil
+	case apiTrait.Colour_Attributes_MODE_HSB:
+		h, sat, v := rgbToHSB(red, green, blue)
+		return &command.Colour{Value: &command.Colour_Hsb{Hsb: &command.Colour_HSB{Hue: int32(h), Saturation: int32(sat), Brightness: int32(v)}}}, nil
+	}
+	return nil, errors.New("device takes a colour temperature, not a colour")
 }

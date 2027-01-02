@@ -70,7 +70,7 @@ script closes it (✕, the backdrop, Escape) and returns focus. */}}
   <div class="sheet">
     <div class="title-bar sheet-head"><div><b>{{.Device.Name}}</b>{{if .Room}}<div class="dim">{{.Room}}</div>{{end}}</div><button class="action" data-close-popup aria-label="Close">✕</button></div>
     <table class="devices"><tbody>{{template "device_row" .Device}}{{template "device_readings" .Device}}</tbody></table>
-    {{if .Pinned}}<div class="sheet-foot"><span class="dim">Position</span><span class="pin-move"><button class="action" {{if .First}}disabled{{end}} aria-label="Move {{.Device.Name}} earlier" hx-post="{{.Device.MoveHref .BuildingID}}" hx-vals='{"dir": "up"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this" data-sheet="{{.Device.SheetHref}}" hx-on::after-request="if (event.detail.successful) htmx.ajax('GET',this.dataset.sheet,{target:'#popup-slot',swap:'innerHTML'})">◀ Earlier</button><button class="action" {{if .Last}}disabled{{end}} aria-label="Move {{.Device.Name}} later" hx-post="{{.Device.MoveHref .BuildingID}}" hx-vals='{"dir": "down"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this" data-sheet="{{.Device.SheetHref}}" hx-on::after-request="if (event.detail.successful) htmx.ajax('GET',this.dataset.sheet,{target:'#popup-slot',swap:'innerHTML'})">Later ▶</button></span></div>{{end}}
+    {{if .Pinned}}<div class="sheet-foot"><span class="dim">Position</span><span class="pin-move"><button class="action" {{if .First}}disabled{{end}} aria-label="Move {{.Device.Name}} earlier" hx-post="{{.Device.MoveHref .BuildingID}}" hx-vals='{"dir": "up"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this" data-sheet="{{.Device.SheetHref}}" hx-on::after-request="if (event.detail.successful) htmx.ajax('GET',this.dataset.sheet,{target:'#popup-slot',swap:'innerHTML'})">‹ Earlier</button><button class="action" {{if .Last}}disabled{{end}} aria-label="Move {{.Device.Name}} later" hx-post="{{.Device.MoveHref .BuildingID}}" hx-vals='{"dir": "down"}' hx-target="#pinned" hx-swap="outerHTML" hx-disabled-elt="this" data-sheet="{{.Device.SheetHref}}" hx-on::after-request="if (event.detail.successful) htmx.ajax('GET',this.dataset.sheet,{target:'#popup-slot',swap:'innerHTML'})">Later ›</button></span></div>{{end}}
   </div>
 </div>{{end}}
 
@@ -80,8 +80,8 @@ script closes it (✕, the backdrop, Escape) and returns focus. */}}
 and re-requested by the range buttons, never part of the SSE push. */}}
 {{define "overview_trends"}}<div class="box-title">TRENDS</div>
 <div class="pad"><span class="spark-range">{{range .Ranges}}<button class="action{{if .Active}} on{{end}}" aria-pressed="{{if .Active}}true{{else}}false{{end}}" hx-get="{{.Href}}" hx-target="#trends" hx-swap="innerHTML" hx-disabled-elt="this">{{.Key}}</button>{{end}}</span>
-<span class="dim">rebuilt from device history - close to, not identical to, the tiles above</span></div>
-<div class="trends">{{if .Charts}}{{template "spark_set" .Charts}}{{else}}<span class="dim">No history to chart yet.</span>{{end}}</div>{{end}}
+<div class="dim trend-note">rebuilt from device history - close to, not identical to, the tiles above</div></div>
+<div class="trends">{{if .Charts}}{{template "trend_list" .Charts}}{{else}}<span class="dim">No history to chart yet.</span>{{end}}</div>{{end}}
 
 {{define "exterior_state_oob"}}<div id="exterior-state" hidden data-active="{{.Active}}" hx-swap-oob="true"></div>{{end}}
 

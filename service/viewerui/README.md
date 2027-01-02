@@ -23,14 +23,14 @@ as `adminui.tls.*`.
 | Route | Behavior |
 |---|---|
 | `GET /` | Redirects to the building's overview if there's exactly one, else lists them |
-| `GET /buildings/{id}/overview` | Landing page: a headline ("All quiet" or "N things need you", with each alert listed, an offline EV charger included; a polite live region, so a screen reader announces a new one), an inside / outside / power strip, PINNED devices, what's playing and any EV charger that is charging, and the rooms grouped by floor (each with a motion dot, its temperature and how many lights are on; a room opens its own page, a floor heading opens the floor). House, status and climate (with each thermostat's setpoint) are in a folded "Climate & status" section |
+| `GET /buildings/{id}/overview` | Landing page: a headline ("All quiet" or "N things need you", with each alert listed, an offline EV charger included; a polite live region, so a screen reader announces a new one), an inside / outside / power strip, PINNED devices, what's playing and any EV charger that is charging, and the rooms grouped by floor (each with a motion dot, its temperature and how many lights are on; a room opens its own page, a floor heading opens the floor). House, status and climate (with each thermostat's setpoint) are in a "Climate & status" section that starts open and can be folded |
 | `GET /buildings/{id}/overview/events` | SSE for the overview: debounced re-render of the body, plus the exterior-motion camera popup |
 | `GET /rooms/{id}/popup` | Camera overlay for a room (every linked camera); 204 if it has none |
 | `GET /buildings/{id}` | Floor list + room list for the first floor (`?floor=`, `?room=` preselect) |
 | `GET /buildings/{id}/floors/{floor_id}` | htmx swap of the floor/room panel |
 | `GET /rooms/{id}` | htmx detail pane: Properties grid, devices, VIEW CAMERA if a Camera is linked (a direct browser hit redirects to the full page) |
 | `GET /rooms/{id}/camera/{device_id}` | `<video>` + inline WHEP negotiation against `Camera.media_stream.state.url` |
-| `POST /devices/{id}/commands` | `on=true\|false` (OnOff) or `brightness=0-100` (BrightnessAbsolute, the dimmer slider) → `ExecuteCommand` → swaps the device row. Requires the `HX-Request` header (CSRF guard); other values are a 400 |
+| `POST /devices/{id}/commands` | `on=true\|false` (OnOff) `colour=#rrggbb` or `colour_temp=<kelvin>` (Colour, in the form the light takes: RGB or hue/saturation; both checked against the device's own attributes), or `brightness=0-100` (BrightnessAbsolute, the dimmer slider) → `ExecuteCommand` → swaps the device row. Requires the `HX-Request` header (CSRF guard); other values are a 400 |
 | `POST /devices/{id}/pin` | `pinned=true\|false`: pin or unpin a device on the overview. Only devices with something to control can be pinned (not cameras). Answers with the device's row from a room page, or the whole PINNED box when made from the overview. Requires `HX-Request` |
 | `GET /devices/{id}/sheet` | A pinned device's bottom sheet (its row, room and position buttons). Needs the overview as `HX-Current-URL`, else 400 |
 | `POST /buildings/{id}/pins/{device_id}/move` | `dir=up\|down`: move a pinned device one place; answers with the whole PINNED box. 404 if the device isn't pinned, 400 for another `dir`. Requires `HX-Request` |
@@ -110,6 +110,10 @@ picture and opens a live player when tapped.
   placeholder tile saying why. The proto is vendored at
   `api/weather/v1/weather.proto` - weather-server stays the source of truth.
 
+## Colour lights
+
+A light that can be controlled in colour gets a labelled **Colour** swatch in its row and sheet (tap it for the phone's or browser's own colour picker), and one that also has a colour-temperature range gets a **Warm / Cool** slider. The server asks the device which form it takes, so an RGB light (zwave) is sent RGB and a hue/saturation light (Hue bulbs through zigbee2mqtt, nanoleaf) is sent hue and saturation; a request outside the device's range, or for a device with no colour control, is a 400. The picker chooses a colour at full brightness: the brightness slider stays the way to dim.
+
 ## Pinned devices
 
 The overview shows a PINNED box, right under the headline and the inside / outside / power strip: the devices you use every day, as a grid of
@@ -167,7 +171,7 @@ any room to pin it and ★ to unpin.
 
 Set `viewerui.metrics_addr` to metricsd's `MetricsService` (its `listen_port`,
 17050 by default) and each device with numeric readings gets a third row under
-its readings row: one small chart per reading, with a 24h / 7d / 30d toggle.
+its readings row: one small chart per reading, with a 24h / 7d / 30d toggle. Every chart is shown at once as its own card, and the one range selector at the top drives all of them (a device's own readings row keeps compact tabs instead).
 Unset, the row isn't rendered and `/devices/{id}/sparklines` is a 404.
 
 - **Which readings.** Only numeric ones (`houseview.Reading.Metric` is set:
