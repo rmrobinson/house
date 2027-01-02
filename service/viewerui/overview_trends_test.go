@@ -357,13 +357,14 @@ func TestOverviewPageHasTrendsBoxOnlyWithMetricsAndItIsNotPushed(t *testing.T) {
 	assert.Contains(t, page, `id="trends"`)
 	assert.Contains(t, page, `hx-get="/buildings/b1/overview/trends"`)
 	assert.Contains(t, page, `hx-trigger="load"`)
-	// TRENDS sits between the two pushed regions.
-	top, trends, rest := strings.Index(page, `id="overview"`), strings.Index(page, `id="trends"`), strings.Index(page, `id="overview-rest"`)
-	assert.True(t, top < trends && trends < rest, "order: %d %d %d", top, trends, rest)
+	// TRENDS sits after the pushed regions, inside the folded-away details.
+	top, rest, trends := strings.Index(page, `id="overview"`), strings.Index(page, `id="overview-rest"`), strings.Index(page, `id="trends"`)
+	assert.True(t, top < rest && rest < trends, "order: %d %d %d", top, rest, trends)
 
 	var sb strings.Builder
 	require.NoError(t, fragments.ExecuteTemplate(&sb, "overview_oob", buildOverview(trendSnap(nil, nil))))
 	assert.Contains(t, sb.String(), `id="overview" hx-swap-oob`)
 	assert.Contains(t, sb.String(), `id="overview-rest" hx-swap-oob`)
+	assert.Contains(t, sb.String(), `id="overview-more" hx-swap-oob`)
 	assert.NotContains(t, sb.String(), "trends", "a live re-render must not touch the charts")
 }

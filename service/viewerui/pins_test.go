@@ -75,7 +75,8 @@ func TestOverviewHasAnEmptyPinnedBox(t *testing.T) {
 	body := get(s, "/buildings/b1/overview").Body.String()
 	assert.Contains(t, body, `id="pinned"`)
 	assert.Contains(t, body, "Nothing pinned")
-	assert.Less(t, strings.Index(body, `id="pinned"`), strings.Index(body, `id="overview"`), "PINNED comes first")
+	assert.Less(t, strings.Index(body, `id="overview"`), strings.Index(body, `id="pinned"`), "the headline comes first, then PINNED")
+	assert.Less(t, strings.Index(body, `id="pinned"`), strings.Index(body, `id="overview-rest"`))
 }
 
 func TestOverviewShowsPinnedDevicesWithControlsAndMoveArrows(t *testing.T) {

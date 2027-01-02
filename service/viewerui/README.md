@@ -23,7 +23,7 @@ as `adminui.tls.*`.
 | Route | Behavior |
 |---|---|
 | `GET /` | Redirects to the building's overview if there's exactly one, else lists them |
-| `GET /buildings/{id}/overview` | Landing page: house tiles (mode, occupancy, total power, indoor/outdoor temp, leaks), every thermostat's setpoint, per-floor motion |
+| `GET /buildings/{id}/overview` | Landing page: a headline ("All quiet" or "N things need you", with each alert listed), an inside / outside / power strip, PINNED devices, what's playing and any EV charger that is charging, and the floors. House, status, climate (with each thermostat's setpoint) and TRENDS are in a folded "Climate, status & trends" section |
 | `GET /buildings/{id}/overview/events` | SSE for the overview: debounced re-render of the body, plus the exterior-motion camera popup |
 | `GET /rooms/{id}/popup` | Camera overlay for a room (every linked camera); 204 if it has none |
 | `GET /buildings/{id}` | Floor list + room list for the first floor (`?floor=`, `?room=` preselect) |
@@ -70,7 +70,7 @@ as `adminui.tls.*`.
 
 ## Pinned devices
 
-The overview opens with a PINNED box: the devices you use every day, each with
+The overview shows a PINNED box, right under the headline and the inside / outside / power strip: the devices you use every day, each with
 its normal controls (toggle, dimmer, media, presets, garage door), so they don't
 need a trip through floor -> room. Tap ☆ beside a device in any room to
 pin it, ★ to unpin, and use ▲ / ▼ above a pinned device to
@@ -144,8 +144,8 @@ Unset, the row isn't rendered and `/devices/{id}/sparklines` is a 404.
 
 ### Overview trends
 
-With `metrics_addr` set, the overview gets a TRENDS box between the CLIMATE and
-MEDIA boxes: interior temperature and humidity (mean), CO2 / VOC / radon (worst
+With `metrics_addr` set, the overview gets a TRENDS box at the end of the folded
+"Climate, status & trends" section: interior temperature and humidity (mean), CO2 / VOC / radon (worst
 sensor), house power, and one power chart per EV charger, with the same 24h / 7d /
 30d toggle.
 
@@ -161,8 +161,8 @@ sensor), house power, and one power chart per EV charger, with the same 24h / 7d
   `power_consumption.power_usage_w`. A SUM splits across requests past
   metricsd's 64-device cap; a MEAN is capped at 64. Temperature only covers
   sensors that record `air_properties.temperature_c`.
-- **Not in the live push.** The overview body is two swap targets
-  (`#overview`, `#overview-rest`) with TRENDS between them, so the SSE
+- **Not in the live push.** The overview body is three swap targets
+  (`#overview`, `#overview-rest`, `#overview-more`) with TRENDS beside the last, so the SSE
   re-render never resets the charts or the chosen range. The box loads on page
   load and is cached per series for 60s.
 - **Gaps.** A SUM understates a window where a device has no point, and a chart

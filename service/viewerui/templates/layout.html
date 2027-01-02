@@ -25,6 +25,22 @@
   a:hover { color: var(--accent); }
   h1 a, h1 a:visited { color: var(--accent); }
   .dim { color: var(--dim); }
+  .headline { margin: 0.2rem 0 0.15rem; font-size: 2rem; font-weight: 650; letter-spacing: -0.02em; }
+  .headline.attn { color: var(--warn); }
+  .subline { font-size: 0.95rem; }
+  ul.attention { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+  ul.attention li { background: #33261a; border-radius: 12px; padding: 0.7rem 1rem; }
+  ul.attention li span { display: block; color: var(--warn); font-size: 0.8rem; }
+  .glance { display: flex; gap: 0.5rem; margin: 1rem 0; padding: 0.9rem 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .glance > div { flex: 1; min-width: 0; }
+  .glance .val { font-size: 1.6rem; font-weight: 600; }
+  .glance .label { color: var(--dim); font-size: 0.75rem; }
+  .glance .alert .val { color: var(--err); }
+  details.more { margin-bottom: 1rem; }
+  details.more > summary { cursor: pointer; padding: 0.7rem 0.25rem; color: var(--dim); font-size: 0.85rem; list-style: none; }
+  details.more > summary::before { content: "▸ "; }
+  details.more[open] > summary::before { content: "▾ "; }
+  details.more > summary::-webkit-details-marker { display: none; }
   .box { background: var(--surface); border-radius: var(--r); margin-bottom: 0.9rem; overflow: hidden; }
   .box-title { padding: 0.75rem 1rem 0.35rem; color: var(--dim); letter-spacing: 0.08em; font-size: 0.72rem; font-weight: 600; text-transform: uppercase; }
   .cols { display: grid; grid-template-columns: minmax(14rem, 18rem) 1fr; gap: 1rem; margin-bottom: 1rem; }

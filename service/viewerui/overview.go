@@ -137,7 +137,17 @@ type overviewView struct {
 	Thermostats []thermostatView
 	Media       []mediaView
 	Chargers    []chargerView
-	Floors      []floorMotionView
+	// ChargingNow is the subset of Chargers actually charging: the front page
+	// shows an EV charger only while it is in use.
+	ChargingNow []chargerView
+	// Headline is "All quiet" or "N things need you"; Attention lists the
+	// things, and Subline is the quiet line under the headline (mode, who is
+	// home). Glance is the three-number strip: inside, outside, power.
+	Headline  string
+	Subline   string
+	Attention []attentionView
+	Glance    []tileView
+	Floors    []floorMotionView
 	// ExteriorActive is true while any exterior room shows motion; the
 	// client keys the camera popup's auto-close off it.
 	ExteriorActive bool
@@ -237,7 +247,84 @@ func buildOverview(snap houseSnapshot) overviewView {
 	v.StatusTiles = statusTiles(snap)
 	v.Media = mediaPlaying(snap)
 	v.Chargers = chargers(snap)
+	for _, c := range v.Chargers {
+		if c.State == "Charging" {
+			v.ChargingNow = append(v.ChargingNow, c)
+		}
+	}
+	v.Attention = attention(v.Tiles, v.StatusTiles, v.Interior, v.Exterior)
+	v.Headline = headline(len(v.Attention))
+	v.Subline = subline(v.Tiles)
+	v.Glance = glance(v)
 	return v
+}
+
+// attentionView is one thing that needs the user: an alerting tile, reworded.
+type attentionView struct {
+	Title string
+	Note  string
+}
+
+// attention collects every alerting tile (a leak, a UPS on battery, offline or
+// low-battery devices, air quality over its threshold) so the front page can
+// say so up front instead of leaving them to be noticed among the readings.
+func attention(groups ...[]tileView) []attentionView {
+	var out []attentionView
+	for _, g := range groups {
+		for _, t := range g {
+			if t.Alert {
+				out = append(out, attentionView{Title: t.Label + ": " + t.Value, Note: t.Note})
+			}
+		}
+	}
+	return out
+}
+
+func headline(n int) string {
+	switch n {
+	case 0:
+		return "All quiet"
+	case 1:
+		return "1 thing needs you"
+	default:
+		return fmt.Sprintf("%d things need you", n)
+	}
+}
+
+// subline is the building's mode and occupancy, e.g. "Home mode · Occupied";
+// tiles are the HOUSE tiles, whose first two are Mode and House.
+func subline(tiles []tileView) string {
+	var parts []string
+	if len(tiles) > 1 {
+		if m := tiles[0].Value; m != "" && m != "—" {
+			parts = append(parts, strings.ToUpper(m[:1])+strings.ToLower(m[1:])+" mode")
+		}
+		if o := tiles[1].Value; o != "" && o != "—" {
+			parts = append(parts, o)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// glance is the three numbers worth a look every day: inside, outside, power.
+func glance(v overviewView) []tileView {
+	inside := tileView{Label: "Inside", Value: "—"}
+	if len(v.Interior) > 0 {
+		inside.Value, inside.Alert = v.Interior[0].Value, v.Interior[0].Alert
+	}
+	outside := tileView{Label: "Outside", Value: "—"}
+	// exteriorTiles leads with Temp when the weather server has a reading, and
+	// with a single "Weather" placeholder when it hasn't.
+	if len(v.Exterior) > 0 && v.Exterior[0].Label == "Temp" {
+		outside.Value, outside.Note = v.Exterior[0].Value, v.Exterior[0].Note
+	}
+	power := tileView{Label: "Power", Value: "—"}
+	for _, t := range v.Tiles {
+		if t.Label == "Power" {
+			power.Value = t.Value
+		}
+	}
+	return []tileView{inside, outside, power}
 }
 
 func orDash(s string) string {

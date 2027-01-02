@@ -74,6 +74,7 @@ go_test(
     name = "viewerui_test",
     srcs = [
         "metrics_test.go",
+        "overview_front_test.go",
         "overview_trends_test.go",
         "pin_test.go",
         "pins_test.go",

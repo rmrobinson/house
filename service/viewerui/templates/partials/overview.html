@@ -1,38 +1,42 @@
-{{/* The overview body is two swap targets with the TRENDS box between them:
-overview_top (house, status, climate) and overview_rest (media, EV charger,
-motion). TRENDS lives outside both so a live re-render doesn't reset its
-charts; see overview_trends.go. */}}
-{{define "overview_top"}}<div class="box">
-  <div class="box-title">HOUSE</div>
+{{define "overview_top"}}<h2 class="headline{{if .Attention}} attn{{end}}">{{.Headline}}</h2>
+{{if .Subline}}<div class="subline dim">{{.Subline}}</div>{{end}}
+{{if .Attention}}<ul class="attention">{{range .Attention}}<li><b>{{.Title}}</b>{{if .Note}}<span>{{.Note}}</span>{{end}}</li>{{end}}</ul>{{end}}
+<div class="glance">{{range .Glance}}<div class="{{if .Alert}}alert{{end}}"><div class="val">{{.Value}}</div><div class="label">{{.Label}}{{if .Note}} · {{.Note}}{{end}}</div></div>{{end}}</div>{{end}}
+
+{{/* overview_rest is the quiet middle of the front page: what's playing and an
+EV charger only while they are in use, then the floors. */}}
+{{define "overview_rest"}}{{if .Media}}<div class="box">
+  <div class="box-title">Playing</div>
+  <div class="stats">{{range .Media}}<div class="stat"><div class="label">{{.Name}}{{if .Room}} · {{.Room}}{{end}}</div><div class="val">{{.Summary}}</div></div>{{end}}</div>
+</div>{{end}}
+{{if .ChargingNow}}<div class="box">
+  <div class="box-title">EV charging</div>
+  <div class="stats">{{range .ChargingNow}}<div class="stat"><div class="label">{{.Name}}</div><div class="val">{{.Power}}</div>{{if .Session}}<div class="dim note">session {{.Session}}</div>{{end}}</div>{{end}}</div>
+</div>{{end}}
+<div class="box">
+  <div class="box-title">Floors</div>
+  <ul class="list">{{$b := .BuildingID}}
+  {{range .Floors}}<li><a href="/buildings/{{$b}}?floor={{.ID}}" class="row"><span class="dot dot-{{.Motion}}" role="img" aria-label="{{.MotionLabel}}" title="{{.MotionLabel}}"></span>{{.Name}}{{if .Exterior}} <span class="badge">exterior</span>{{end}}{{if .Active}} <span class="dim">· {{range $i, $n := .Active}}{{if $i}}, {{end}}{{$n}}{{end}}</span>{{end}}</a></li>
+  {{else}}<li class="pad dim">No floors.</li>{{end}}</ul>
+</div>{{end}}
+
+{{/* overview_more is everything that used to crowd the front page: the HOUSE,
+STATUS and CLIMATE readings. It sits inside a closed <details> (outside the
+pushed region, so a live re-render doesn't fold it shut). */}}
+{{define "overview_more"}}<div class="box">
+  <div class="box-title">House</div>
   <div class="stats">{{range .Tiles}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}</div>
 </div>
 <div class="box">
-  <div class="box-title">STATUS</div>
+  <div class="box-title">Status</div>
   <div class="stats">{{range .StatusTiles}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}</div>
 </div>
 <div class="box">
-  <div class="box-title">CLIMATE</div>
+  <div class="box-title">Climate</div>
   <div class="sub-title">Interior</div>
   <div class="stats">{{range .Interior}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}{{range .Thermostats}}<div class="stat"><div class="label">{{.Name}}</div><div class="val">{{.Setpoint}}</div><div class="dim note">set point · now {{.Current}}{{if .Mode}} · {{.Mode}}{{end}}{{if .Hold}} · hold{{end}}</div></div>{{end}}</div>
   <div class="sub-title">Exterior</div>
   <div class="stats">{{range .Exterior}}<div class="stat{{if .Alert}} alert{{end}}"><div class="label">{{.Label}}</div><div class="val">{{.Value}}</div>{{if .Note}}<div class="dim note">{{.Note}}</div>{{end}}</div>{{end}}</div>
-</div>{{end}}
-
-{{define "overview_rest"}}<div class="box">
-  <div class="box-title">MEDIA PLAYING</div>
-  <div class="stats">{{range .Media}}<div class="stat"><div class="label">{{.Name}}{{if .Room}} · {{.Room}}{{end}}</div><div class="val">{{.Summary}}</div></div>
-  {{else}}<div class="pad dim">Nothing playing.</div>{{end}}</div>
-</div>
-<div class="box">
-  <div class="box-title">EV CHARGER</div>
-  <div class="stats">{{range .Chargers}}<div class="stat{{if eq .State "Offline"}} alert{{end}}"><div class="label">{{.Name}}</div><div class="val">{{.State}} · {{.Power}}</div>{{if .Session}}<div class="dim note">session {{.Session}}</div>{{end}}</div>
-  {{else}}<div class="pad dim">No EV charger.</div>{{end}}</div>
-</div>
-<div class="box">
-  <div class="box-title">MOTION</div>
-  <ul class="list">{{$b := .BuildingID}}
-  {{range .Floors}}<li><a href="/buildings/{{$b}}?floor={{.ID}}" class="row"><span class="dot dot-{{.Motion}}" role="img" aria-label="{{.MotionLabel}}" title="{{.MotionLabel}}"></span>{{.Name}}{{if .Exterior}} <span class="badge">exterior</span>{{end}}{{if .Active}} <span class="dim">· {{range $i, $n := .Active}}{{if $i}}, {{end}}{{$n}}{{end}}</span>{{end}}</a></li>
-  {{else}}<li class="pad dim">No floors.</li>{{end}}</ul>
 </div>{{end}}
 
 {{/* pinned_box is the PINNED box: the devices pinned to the overview, each with
@@ -52,7 +56,7 @@ loses them. The arrow buttons have ids so htmx can put focus back after a move. 
   {{else}}<div class="pad dim">Nothing pinned. Use the ☆ next to a device in a room to pin it here.</div>{{end}}
 </div>{{end}}
 
-{{define "overview_oob"}}<div id="overview" hx-swap-oob="innerHTML">{{template "overview_top" .}}</div><div id="overview-rest" hx-swap-oob="innerHTML">{{template "overview_rest" .}}</div>{{end}}
+{{define "overview_oob"}}<div id="overview" hx-swap-oob="innerHTML">{{template "overview_top" .}}</div><div id="overview-rest" hx-swap-oob="innerHTML">{{template "overview_rest" .}}</div><div id="overview-more" hx-swap-oob="innerHTML">{{template "overview_more" .}}</div>{{end}}
 
 {{/* overview_trends is the TRENDS box's contents: loaded by htmx on page load
 and re-requested by the range buttons, never part of the SSE push. */}}
