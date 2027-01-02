@@ -171,3 +171,18 @@ func TestOverviewListsRoomsByFloorWithTemperatureAndLights(t *testing.T) {
 	assert.Less(t, strings.Index(html, ">Den<"), strings.Index(html, ">Deck<"), "floor order")
 	assert.Contains(t, html, `exterior`)
 }
+
+// Each tab's heading is its own name (the tab bar and the page agree), and the
+// browser tab says which tab and which house.
+func TestEachTabHasItsOwnHeadingAndTitle(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	for _, c := range []struct{ path, h1, title string }{
+		{"/buildings/b1/overview", "<h1>Home</h1>", "<title>Home</title>"},
+		{"/buildings/b1", "<h1>Rooms</h1>", "<title>Rooms · Home</title>"},
+		{"/buildings/b1/cameras", "<h1>Cameras</h1>", "<title>Cameras · Home</title>"},
+	} {
+		body := get(s, c.path).Body.String()
+		assert.Contains(t, body, c.h1, c.path)
+		assert.Contains(t, body, c.title, c.path)
+	}
+}
