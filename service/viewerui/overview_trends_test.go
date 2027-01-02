@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -348,18 +349,18 @@ func TestTrendsAreCachedForAMinute(t *testing.T) {
 	assert.Len(t, fm.requests(), n)
 }
 
-func TestOverviewPageHasTrendsBoxOnlyWithMetricsAndItIsNotPushed(t *testing.T) {
+func TestTrendsPageExistsOnlyWithMetricsAndOverviewIsNotPushedTrends(t *testing.T) {
 	s, _, _ := startTestServer(t)
-	assert.NotContains(t, get(s, "/buildings/b1/overview").Body.String(), `id="trends"`)
+	assert.Equal(t, http.StatusNotFound, get(s, "/buildings/b1/trends").Code, "no metrics server, no page")
+	assert.NotContains(t, get(s, "/buildings/b1/overview").Body.String(), "/trends", "and no tab")
 
 	withMetrics(t, s, time.Now())
-	page := get(s, "/buildings/b1/overview").Body.String()
+	page := get(s, "/buildings/b1/trends").Body.String()
 	assert.Contains(t, page, `id="trends"`)
 	assert.Contains(t, page, `hx-get="/buildings/b1/overview/trends"`)
 	assert.Contains(t, page, `hx-trigger="load"`)
-	// TRENDS sits after the pushed regions, inside the folded-away details.
-	top, rest, trends := strings.Index(page, `id="overview"`), strings.Index(page, `id="overview-rest"`), strings.Index(page, `id="trends"`)
-	assert.True(t, top < rest && rest < trends, "order: %d %d %d", top, rest, trends)
+	assert.Contains(t, page, `href="/buildings/b1/trends" aria-current="page"`, "the Trends tab is the current one")
+	assert.NotContains(t, get(s, "/buildings/b1/overview").Body.String(), `id="trends"`, "the charts moved off the overview")
 
 	var sb strings.Builder
 	require.NoError(t, fragments.ExecuteTemplate(&sb, "overview_oob", buildOverview(trendSnap(nil, nil))))
@@ -367,4 +368,19 @@ func TestOverviewPageHasTrendsBoxOnlyWithMetricsAndItIsNotPushed(t *testing.T) {
 	assert.Contains(t, sb.String(), `id="overview-rest" hx-swap-oob`)
 	assert.Contains(t, sb.String(), `id="overview-more" hx-swap-oob`)
 	assert.NotContains(t, sb.String(), "trends", "a live re-render must not touch the charts")
+}
+
+func TestTabBarMarksTheCurrentPage(t *testing.T) {
+	s, _, _ := startTestServer(t)
+	withMetrics(t, s, time.Now())
+	for path, current := range map[string]string{
+		"/buildings/b1/overview": "/buildings/b1/overview",
+		"/buildings/b1":          "/buildings/b1",
+		"/buildings/b1/trends":   "/buildings/b1/trends",
+	} {
+		body := get(s, path).Body.String()
+		assert.Equal(t, 1, strings.Count(body, `aria-current="page"><svg`), path)
+		assert.Contains(t, body, `<a href="`+current+`" aria-current="page">`, path)
+		assert.Contains(t, body, `aria-label="Primary"`, path)
+	}
 }

@@ -156,6 +156,8 @@ type floorPanelView struct {
 type buildingPageData struct {
 	ID    string
 	Name  string
+	// Trends is whether a metrics server is configured (the tab bar's Trends tab).
+	Trends bool
 	Panel floorPanelView
 	// Room is preloaded when a room is requested directly (?room=) rather
 	// than via an htmx swap; nil otherwise.
@@ -348,4 +350,27 @@ func sortRooms(rooms []*api2.Room) {
 			cmp.Compare(a.GetId(), b.GetId()),
 		)
 	})
+}
+
+// tabView is one entry of the bottom tab bar (a left rail on wide screens).
+type tabView struct {
+	Label  string
+	Href   string
+	Icon   string
+	Active bool
+}
+
+// tabBar is the primary navigation for a building: Home (the overview),
+// Rooms (floors and rooms) and, when a metrics server is configured, Trends.
+// active is "home", "rooms" or "trends".
+func tabBar(buildingID, active string, trends bool) []tabView {
+	base := "/buildings/" + buildingID
+	tabs := []tabView{
+		{Label: "Home", Href: base + "/overview", Icon: "home", Active: active == "home"},
+		{Label: "Rooms", Href: base, Icon: "rooms", Active: active == "rooms"},
+	}
+	if trends {
+		tabs = append(tabs, tabView{Label: "Trends", Href: base + "/trends", Icon: "trends", Active: active == "trends"})
+	}
+	return tabs
 }

@@ -37,6 +37,7 @@ go_library(
         "templates/partials/room_detail.html",
         "templates/partials/room_update.html",
         "templates/partials/sparklines.html",
+        "templates/trends.html",
     ],
     importpath = "github.com/rmrobinson/house/service/viewerui",
     visibility = ["//visibility:private"],

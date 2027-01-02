@@ -88,7 +88,7 @@ func (s *Server) handleBuilding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := buildingPageData{ID: id, Name: building.GetConfig().GetName()}
+	data := buildingPageData{ID: id, Name: building.GetConfig().GetName(), Trends: s.metrics != nil}
 	floorID := r.URL.Query().Get("floor")
 
 	// ?room= lets a room be linked to directly (no htmx swap to have

@@ -23,7 +23,7 @@ as `adminui.tls.*`.
 | Route | Behavior |
 |---|---|
 | `GET /` | Redirects to the building's overview if there's exactly one, else lists them |
-| `GET /buildings/{id}/overview` | Landing page: a headline ("All quiet" or "N things need you", with each alert listed, an offline EV charger included; a polite live region, so a screen reader announces a new one), an inside / outside / power strip, PINNED devices, what's playing and any EV charger that is charging, and the floors. House, status, climate (with each thermostat's setpoint) and TRENDS are in a folded "Climate, status & trends" section |
+| `GET /buildings/{id}/overview` | Landing page: a headline ("All quiet" or "N things need you", with each alert listed, an offline EV charger included; a polite live region, so a screen reader announces a new one), an inside / outside / power strip, PINNED devices, what's playing and any EV charger that is charging, and the floors. House, status and climate (with each thermostat's setpoint) are in a folded "Climate & status" section |
 | `GET /buildings/{id}/overview/events` | SSE for the overview: debounced re-render of the body, plus the exterior-motion camera popup |
 | `GET /rooms/{id}/popup` | Camera overlay for a room (every linked camera); 204 if it has none |
 | `GET /buildings/{id}` | Floor list + room list for the first floor (`?floor=`, `?room=` preselect) |
@@ -34,8 +34,16 @@ as `adminui.tls.*`.
 | `POST /devices/{id}/pin` | `pinned=true\|false`: pin or unpin a device on the overview. Only devices with something to control can be pinned (not cameras). Answers with the device's row from a room page, or the whole PINNED box when made from the overview. Requires `HX-Request` |
 | `POST /buildings/{id}/pins/{device_id}/move` | `dir=up\|down`: move a pinned device one place; answers with the whole PINNED box. 404 if the device isn't pinned, 400 for another `dir`. Requires `HX-Request` |
 | `GET /devices/{id}/sparklines` | Charts for the device's numeric readings over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
-| `GET /buildings/{id}/overview/trends` | The overview's TRENDS box: whole-house charts over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
+| `GET /buildings/{id}/trends` | The Trends tab: the whole-house charts on a page of their own; 404 unless `metrics_addr` is set |
+| `GET /buildings/{id}/overview/trends` | The TRENDS box's charts (the Trends page loads it): whole-house charts over `?range=24h\|7d\|30d` (default 24h); 404 unless `metrics_addr` is set, 400 for another range |
 | `GET /buildings/{id}/events` | SSE: `HouseService.StreamHouseUpdates` (occupancy dots, open room's grid, event log) + `BridgeService.StreamUpdates` (device rows) |
+
+## Navigation
+
+Every page (except the building picker) carries a tab bar: Home (the overview),
+Rooms (floors and rooms) and, when `metrics_addr` is set, Trends. It is a bar
+along the bottom of a phone and a left rail from 700px up. The tab bar is the only
+way between Home and Rooms: the old "Floors & rooms" / "Overview" header links are gone.
 
 ## Overview and exterior-motion popup
 
@@ -144,8 +152,7 @@ Unset, the row isn't rendered and `/devices/{id}/sparklines` is a 404.
 
 ### Overview trends
 
-With `metrics_addr` set, the overview gets a TRENDS box at the end of the folded
-"Climate, status & trends" section: interior temperature and humidity (mean), CO2 / VOC / radon (worst
+With `metrics_addr` set, the Trends tab (`/buildings/{id}/trends`) shows a TRENDS box: interior temperature and humidity (mean), CO2 / VOC / radon (worst
 sensor), house power, and one power chart per EV charger, with the same 24h / 7d /
 30d toggle.
 
@@ -162,7 +169,7 @@ sensor), house power, and one power chart per EV charger, with the same 24h / 7d
   metricsd's 64-device cap; a MEAN is capped at 64. Temperature only covers
   sensors that record `air_properties.temperature_c`.
 - **Not in the live push.** The overview body is three swap targets
-  (`#overview`, `#overview-rest`, `#overview-more`) with TRENDS beside the last, so the SSE
+  (`#overview`, `#overview-rest`, `#overview-more`), and TRENDS is on its own page, so the SSE
   re-render never resets the charts or the chosen range. The box loads on page
   load and is cached per series for 60s.
 - **Gaps.** A SUM understates a window where a device has no point, and a chart
